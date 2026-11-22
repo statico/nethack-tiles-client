@@ -26,6 +26,7 @@ import {
   listTilesets,
   lastUsedProfile,
   onServerVersion,
+  onStream,
   onStatus,
   onTiledataSeen,
   openExternal,
@@ -33,6 +34,7 @@ import {
   sessionConnect,
   sessionDisconnect,
 } from "./lib/tauri";
+import { streamTap } from "./lib/streamTap";
 
 /** Where the source lives, and where bugs should be reported. */
 const REPO_URL = "https://github.com/statico/nethack-tiles-client";
@@ -139,6 +141,15 @@ export default function App() {
     };
   }, []);
 
+  // Listen from startup, not from when the terminal mounts: the session
+  // sends before the terminal exists. See streamTap.ts.
+  useEffect(() => {
+    const unlisten = onStream(streamTap.push);
+    return () => {
+      void unlisten.then((un) => un());
+    };
+  }, []);
+
   useEffect(() => {
     const unlisten = onServerVersion(setServerVersion);
     return () => {
@@ -158,6 +169,7 @@ export default function App() {
 
   const connect = async (profile: Profile) => {
     setError(null);
+    streamTap.reset();
     try {
       await sessionConnect(profile.id, 80, 24);
       setConnected(profile);

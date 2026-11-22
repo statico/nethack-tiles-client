@@ -8,11 +8,11 @@ import { isRedrawChord, metaByte } from "../lib/keys";
 import { paintOverlay } from "../lib/overlay";
 import type { Profile, TilesetPayload } from "../lib/protocol";
 import { StreamPlayer } from "../lib/streamPlayer";
+import { streamTap } from "../lib/streamTap";
 import { renderGrid, StateLog } from "../lib/stateLog";
 import { clampSize, sameSize, type TermSize } from "../lib/termSize";
 import { TileGrid } from "../lib/tileGrid";
 import {
-  onStream,
   reportFrontendError,
   sessionResize,
   sessionWrite,
@@ -284,7 +284,7 @@ export function GameTerminal({
       }
     });
 
-    const unlistenStream = onStream((items) => player.feed(items));
+    const detachStream = streamTap.attach((items) => player.feed(items));
     const dataSub = term.onData((data) => {
       void sessionWrite(data);
     });
@@ -387,7 +387,7 @@ export function GameTerminal({
       window.removeEventListener("keydown", onWindowKey);
       observer.disconnect();
       dataSub.dispose();
-      void unlistenStream.then((un) => un());
+      detachStream();
       term.dispose();
       canvas.remove();
       repaintRef.current = () => {};
