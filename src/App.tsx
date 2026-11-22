@@ -25,6 +25,7 @@ import {
   listProfiles,
   listTilesets,
   lastUsedProfile,
+  checkLocalSetup,
   onServerVersion,
   onStream,
   onStatus,
@@ -84,6 +85,8 @@ export default function App() {
   const [connected, setConnected] = useState<Profile | null>(null);
   const [tilesEnabled, setTilesEnabled] = useState(true);
   const [tiledataHint, setTiledataHint] = useState(false);
+  /** What is known to stop a local game from showing tiles. */
+  const [setupProblems, setSetupProblems] = useState<string[]>([]);
   const [sheetMismatch, setSheetMismatch] = useState<number | null>(null);
   const [serverVersion, setServerVersion] = useState<ServerVersion | null>(null);
   const [showDisplay, setShowDisplay] = useState(false);
@@ -134,6 +137,7 @@ export default function App() {
       if (next.state === "closed") {
         setConnected(null);
         setTiledataHint(false);
+        setSetupProblems([]);
       }
     });
     return () => {
@@ -160,6 +164,7 @@ export default function App() {
   useEffect(() => {
     const unlisten = onTiledataSeen(() => {
       setTiledataHint(false);
+      setSetupProblems([]);
       if (graceTimer.current) window.clearTimeout(graceTimer.current);
     });
     return () => {
@@ -175,6 +180,14 @@ export default function App() {
       setConnected(profile);
       setSheetMismatch(null);
       setServerVersion(null);
+      setSetupProblems([]);
+      // A local setup can be checked at once; waiting out the grace period
+      // only to say "something is wrong" helps nobody.
+      if (profile.transport === "local") {
+        checkLocalSetup(profile.command)
+          .then(setSetupProblems)
+          .catch(() => {});
+      }
       if (graceTimer.current) window.clearTimeout(graceTimer.current);
       graceTimer.current = window.setTimeout(
         () => setTiledataHint(true),
@@ -192,6 +205,7 @@ export default function App() {
     setConnected(null);
     setShowDisplay(false);
     setTiledataHint(false);
+    setSetupProblems([]);
   };
 
   /**
@@ -268,7 +282,20 @@ export default function App() {
           <button onClick={() => void disconnect()}>Disconnect</button>
         </header>
 
-        {tiledataHint && (
+        {setupProblems.length > 0 && (
+          <div className="banner">
+            <span className="banner__text">
+              This game will not show tiles:
+              <ul>
+                {setupProblems.map((problem) => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            </span>
+          </div>
+        )}
+
+        {tiledataHint && setupProblems.length === 0 && (
           <p className="banner">
             <span className="banner__text">
               {connected.transport === "local" ? (

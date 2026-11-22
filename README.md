@@ -112,8 +112,13 @@ means "find one at connect time", so it does not go stale when NetHack moves.
 *compile-time* option and most packaged builds leave it out — Homebrew's does,
 which you can check with `strings $(which nethack) | grep '%d;%d'` turning up
 nothing. Such a build plays perfectly well here, in ASCII; it simply never
-sends a tile code, and the app says so. Tiles locally need NetHack built from
-source with that option.
+sends a tile code. Tiles locally need NetHack built from source with that
+option.
+
+The app checks a local setup in the profile form and when a game starts. It
+reports a command that is not a runnable file, a binary without the tile escape
+format string, and a `~/.nethackrc` (or `NETHACKOPTIONS`) that does not turn on
+`vt_tiledata` or that picks a window port other than tty.
 
 Disconnecting a local game sends `SIGHUP`, which is what NetHack handles by
 saving — the same thing that happens when an SSH connection drops. Killing it

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Profile, TilesetManifest } from "../lib/protocol";
-import { hasSavedPassword } from "../lib/tauri";
+import { checkLocalSetup, hasSavedPassword } from "../lib/tauri";
 
 interface Props {
   profile: Profile;
@@ -22,6 +22,37 @@ export function ProfileForm({ profile, tilesets, onSave, onCancel, onDelete }: P
     hasSavedPassword(profile.id).then(setPasswordSaved).catch(() => setPasswordSaved(false));
   }, [profile]);
 
+  const isLocal = draft.transport === "local";
+  /** `null` until the first check answers, so "all good" is never a guess. */
+  const [setupProblems, setSetupProblems] = useState<string[] | null>(null);
+  const [checkCount, setCheckCount] = useState(0);
+
+  // The player may leave to fix ~/.nethackrc or rebuild NetHack, then come
+  // back. Check again when the window has focus again.
+  useEffect(() => {
+    if (!isLocal) return;
+    const recheck = () => setCheckCount((n) => n + 1);
+    window.addEventListener("focus", recheck);
+    return () => window.removeEventListener("focus", recheck);
+  }, [isLocal]);
+
+  // Waits for typing to stop: each check reads the whole NetHack binary.
+  useEffect(() => {
+    if (!isLocal) return;
+    let stale = false;
+    const timer = window.setTimeout(() => {
+      checkLocalSetup(draft.command)
+        .then((problems) => {
+          if (!stale) setSetupProblems(problems);
+        })
+        .catch(() => {});
+    }, 400);
+    return () => {
+      stale = true;
+      window.clearTimeout(timer);
+    };
+  }, [isLocal, draft.command, checkCount]);
+
   const set = <K extends keyof Profile>(field: K, value: Profile[K]) =>
     setDraft((d) => ({ ...d, [field]: value }));
 
@@ -38,7 +69,6 @@ export function ProfileForm({ profile, tilesets, onSave, onCancel, onDelete }: P
   const chosenTileset = tilesets.find((t) => t.id === draft.tilesetId);
   const versionMismatch =
     chosenTileset !== undefined && chosenTileset.version !== draft.version;
-  const isLocal = draft.transport === "local";
 
   return (
     <form
@@ -98,6 +128,19 @@ export function ProfileForm({ profile, tilesets, onSave, onCancel, onDelete }: P
               builds are made without it. Such a build plays fine here, in
               ASCII — it just never sends any tile data.
             </p>
+            {setupProblems?.length === 0 && (
+              <p className="hint hint--ok">
+                <span aria-hidden="true">✓</span> Ready for tiles: this NetHack
+                sends tile data, and your options turn it on.
+              </p>
+            )}
+            {setupProblems !== null && setupProblems.length > 0 && (
+              <ul className="hint hint--warn">
+                {setupProblems.map((problem) => (
+                  <li key={problem}>{problem}</li>
+                ))}
+              </ul>
+            )}
           </>
         ) : (
           <>

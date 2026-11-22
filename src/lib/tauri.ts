@@ -27,6 +27,9 @@ export const saveProfile = (profile: Profile, password: string | null) =>
   invoke<void>("save_profile", { profile, password });
 
 export const deleteProfile = (id: string) => invoke<void>("delete_profile", { id });
+/** What stops a local game from showing tiles. Empty means nothing known. */
+export const checkLocalSetup = (command: string) =>
+  invoke<string[]>("check_local_setup", { command });
 export const hasSavedPassword = (id: string) =>
   invoke<boolean>("has_saved_password", { id });
 

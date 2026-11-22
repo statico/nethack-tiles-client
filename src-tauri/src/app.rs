@@ -285,6 +285,13 @@ pub fn has_saved_password(state: State<'_, AppState>, id: String) -> CmdResult<b
         .is_some())
 }
 
+/// What stops a local game from showing tiles. Async so that reading the
+/// binary does not hold up the window.
+#[tauri::command]
+pub async fn check_local_setup(command: String) -> CmdResult<Vec<String>> {
+    Ok(local::check_setup(&command))
+}
+
 #[tauri::command]
 pub fn list_tilesets(state: State<'_, AppState>) -> CmdResult<Vec<TilesetManifest>> {
     let tilesets = state.tilesets.lock().unwrap();

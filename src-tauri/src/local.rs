@@ -415,6 +415,103 @@ mod unix {
     }
 }
 
+/// What stops a local game from showing tiles, in words for the player.
+///
+/// A broken setup plays in ASCII and says nothing, so the player cannot tell
+/// which of three things is wrong. Empty means nothing is known to be wrong.
+pub fn check_setup(command: &str) -> Vec<String> {
+    let binary = if command.is_empty() {
+        match find() {
+            Some(found) => found,
+            None => return vec![LocalError::NotFound.to_string()],
+        }
+    } else {
+        PathBuf::from(command)
+    };
+    let mut problems = binary_problems(&binary);
+    problems.extend(rc_problems(read_rc().as_deref()));
+    problems
+}
+
+pub fn binary_problems(binary: &Path) -> Vec<String> {
+    if !is_runnable(binary) {
+        return vec![format!("There is no runnable NetHack at {}.", binary.display())];
+    }
+    match std::fs::read(binary) {
+        Ok(bytes) if !sends_tiles(&bytes) => vec![format!(
+            "{} was built without TTY_TILES_ESCCODES, so it cannot send tiles. \
+             It plays in ASCII. Build NetHack from source with that option for tiles.",
+            binary.display()
+        )],
+        // Unreadable is not proof of anything; let the game itself decide.
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a NetHack binary can send `vt_tiledata` codes.
+///
+/// The option name is in every build, so it proves nothing. The printf format
+/// for the code itself is compiled in only under `TTY_TILES_ESCCODES`.
+pub fn sends_tiles(binary: &[u8]) -> bool {
+    const FORMAT: &[u8] = b"\x1b[1;%d;%d";
+    binary.windows(FORMAT.len()).any(|w| w == FORMAT)
+}
+
+/// The player's NetHack options, as NetHack itself finds them: `NETHACKOPTIONS`
+/// names a file when it starts with `/` and holds options otherwise; without
+/// it, `~/.nethackrc`.
+fn read_rc() -> Option<String> {
+    match std::env::var("NETHACKOPTIONS") {
+        Ok(path) if path.starts_with('/') => std::fs::read_to_string(path).ok(),
+        Ok(options) => Some(format!("OPTIONS={options}")),
+        Err(_) => {
+            let home = std::env::var_os("HOME")?;
+            std::fs::read_to_string(Path::new(&home).join(".nethackrc")).ok()
+        }
+    }
+}
+
+/// Problems in an rc file's text. `None` means there is no file.
+pub fn rc_problems(rc: Option<&str>) -> Vec<String> {
+    let Some(rc) = rc else {
+        return vec!["There is no ~/.nethackrc. Create it with the lines \
+                     OPTIONS=vt_tiledata and OPTIONS=windowtype:tty."
+            .into()];
+    };
+
+    // Later settings override earlier ones, as in NetHack.
+    let mut tiledata = false;
+    let mut windowtype: Option<String> = None;
+    for line in rc.lines() {
+        let Some((key, value)) = line.trim().split_once(['=', ':']) else { continue };
+        if !key.trim().eq_ignore_ascii_case("OPTIONS") {
+            continue;
+        }
+        for option in value.split(',') {
+            let option = option.trim().to_ascii_lowercase();
+            if let Some(kind) = option.strip_prefix("windowtype:") {
+                windowtype = Some(kind.trim().to_string());
+            } else if option == "vt_tiledata" {
+                tiledata = true;
+            } else if option == "!vt_tiledata" || option == "novt_tiledata" {
+                tiledata = false;
+            }
+        }
+    }
+
+    let mut problems = Vec::new();
+    if let Some(kind) = windowtype.filter(|kind| kind != "tty") {
+        problems.push(format!(
+            "~/.nethackrc sets windowtype:{kind}. Only the tty window port sends tiles. \
+             Change it to OPTIONS=windowtype:tty."
+        ));
+    }
+    if !tiledata {
+        problems.push("~/.nethackrc does not turn on tile data. Add OPTIONS=vt_tiledata.".into());
+    }
+    problems
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,6 +772,70 @@ mod pty_tests {
         }
         eprintln!("{}: {}", command.display(), text.escape_debug());
         let _ = session.disconnect();
+    }
+
+    #[test]
+    fn a_build_with_tile_codes_holds_the_escape_format() {
+        // wintty.c prints "\033[1;%d;%d;%d%c" only under TTY_TILES_ESCCODES.
+        let binary = b"\0junk\0\x1b[1;%d;%d;%d%c\0more";
+        assert!(sends_tiles(binary));
+    }
+
+    #[test]
+    fn a_build_without_tile_codes_has_only_the_option_name() {
+        // Homebrew's 5.0.0 knows the option name but cannot send the codes.
+        let binary = b"\0vt_tiledata\0on %d, %d; \0";
+        assert!(!sends_tiles(binary));
+    }
+
+    #[test]
+    fn a_good_rc_file_has_no_problems() {
+        let rc = "# comment\nOPTIONS=vt_tiledata\nOPTIONS=windowtype:tty,color\n";
+        assert_eq!(rc_problems(Some(rc)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn no_rc_file_is_a_problem() {
+        let problems = rc_problems(None);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("vt_tiledata"), "{problems:?}");
+    }
+
+    #[test]
+    fn curses_is_a_problem() {
+        let rc = "OPTIONS=vt_tiledata\nOPTIONS=windowtype:curses\n";
+        let problems = rc_problems(Some(rc));
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("curses"), "{problems:?}");
+    }
+
+    #[test]
+    fn missing_vt_tiledata_is_a_problem() {
+        let problems = rc_problems(Some("OPTIONS=color,windowtype:tty\n"));
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("vt_tiledata"), "{problems:?}");
+    }
+
+    #[test]
+    fn the_last_setting_wins_and_negation_turns_it_off() {
+        assert_eq!(rc_problems(Some("OPTIONS=vt_tiledata\nOPTIONS=!vt_tiledata\n")).len(), 1);
+        assert_eq!(rc_problems(Some("OPTIONS=novt_tiledata,vt_tiledata\n")).len(), 0);
+        assert_eq!(
+            rc_problems(Some("OPTIONS=vt_tiledata,windowtype:curses\nOPTIONS=windowtype:tty\n")).len(),
+            0
+        );
+    }
+
+    #[test]
+    fn option_names_ignore_case_and_spaces() {
+        assert_eq!(rc_problems(Some("options = VT_TileData, WindowType:tty\n")).len(), 0);
+    }
+
+    #[test]
+    fn a_missing_binary_is_a_problem() {
+        let problems = binary_problems(Path::new("/no/such/nethack"));
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("/no/such/nethack"), "{problems:?}");
     }
 
     #[tokio::test]

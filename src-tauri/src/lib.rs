@@ -30,6 +30,7 @@ pub fn run() {
             app::save_profile,
             app::delete_profile,
             app::has_saved_password,
+            app::check_local_setup,
             app::list_tilesets,
             app::get_tileset,
             app::add_custom_tileset,

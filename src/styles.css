@@ -37,6 +37,7 @@
   --parchment-dim: #8d968f;
   --gold: #ffb642;
   --blood: #d13a3a;
+  --moss: #6fbf6a;
 
   --mono: "Menlo", "DejaVu Sans Mono", "Consolas", ui-monospace, monospace;
   --cell: 8px; /* the grid everything snaps to */
@@ -637,6 +638,11 @@ code {
 .colophon a:focus-visible {
   color: var(--gold);
   border-bottom-color: var(--gold);
+}
+
+/* Every check passed. */
+.hint--ok {
+  color: var(--moss);
 }
 
 /* A setting that will visibly break the game if left alone. */
