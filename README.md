@@ -9,12 +9,6 @@
 
 <img height="400" alt="CleanShot 2026-08-01 at 16 41 21@2x" src="https://github.com/user-attachments/assets/4bc250ee-b408-48ff-bea0-abd8d487fa27" />
 
-> [!NOTE]
-> This was vibe coded, entirely and unapologetically. Nearly all of it — the
-> Rust, the TypeScript, the tests, the app icon, this README — was written by
-> [Claude Code](https://claude.com/claude-code) running Opus 5, with a human
-> steering rather than typing. Read it with that in mind.
-
 A cross-platform desktop client for playing NetHack on the public servers
 (nethack.alt.org, Hardfought) with graphical tiles. It connects over SSH, reads
 the `vt_tiledata` escape codes the servers already emit, and paints the vanilla
