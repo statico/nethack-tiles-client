@@ -424,20 +424,25 @@ pub enum Look {
     /// The one main action: gold, with deep text.
     Primary,
     Secondary,
-    /// Blood text, no box: it must not invite a press.
+    /// Blood text in a quiet box: it reads as a real control, but its
+    /// colour warns before the press.
     Danger,
     /// Text only, for links and small actions in a row.
     Quiet,
 }
 
 pub fn button(label: &str, look: Look, key: &str) -> El {
-    let (fill, hover, ink, border) = match look {
-        Look::Primary => (Some(c(GOLD)), c(0xffc96e), c(DEEP), None),
-        Look::Secondary => (Some(c(PANEL)), c(PANEL_LIFT), c(PARCHMENT), Some(c(EDGE))),
-        Look::Danger => (None, c(PANEL_LIFT), c(BLOOD_INK), None),
-        Look::Quiet => (None, c(PANEL_LIFT), c(PARCHMENT_DIM), None),
+    // (fill, hover fill, ink, border, hover border)
+    let (fill, hover, ink, border, hover_border) = match look {
+        Look::Primary => (Some(c(GOLD)), c(0xffc96e), c(DEEP), None, None),
+        Look::Secondary => (Some(c(PANEL)), c(PANEL_LIFT), c(PARCHMENT), Some(c(EDGE)), Some(c(STONE))),
+        // Its hover changes only the border: red text on the lift is too
+        // faint to read (4:1).
+        Look::Danger => (Some(c(PANEL)), c(PANEL), c(BLOOD_INK), Some(c(EDGE)), Some(c(BLOOD))),
+        Look::Quiet => (None, c(PANEL_LIFT), c(PARCHMENT_DIM), None, None),
     };
-    let font = theme::body();
+    // The one main action is the one bold label on the page.
+    let font = if look == Look::Primary { theme::strong() } else { theme::body().lh(20.0) };
     let mut b = el()
         .key(key.to_string())
         .role("button")
@@ -445,17 +450,20 @@ pub fn button(label: &str, look: Look, key: &str) -> El {
         .focusable(true)
         .focus_ring(1.0, 2.0, c(GOLD))
         .cursor(Cursor::Pointer)
-        .h(4.0 * CELL)
+        .h(theme::FIELD_H)
         .px(if look == Look::Quiet { CELL } else { 2.0 * CELL })
         .center()
         .radius(theme::RADIUS)
-        .hover(hover)
-        .child(text(label).font(font.lh(20.0)).color(ink));
+        .hover_fill(hover)
+        .child(text(label).font(font).color(ink));
     if let Some(f) = fill {
         b = b.fill(f);
     }
     if let Some(e) = border {
         b = b.border(1.0, e);
+    }
+    if let Some(h) = hover_border {
+        b = b.hover_border(h);
     }
     b
 }
@@ -496,19 +504,33 @@ fn error_banner(e: &str) -> El {
         .py(CELL)
         .gap(2.0 * CELL)
         .items_center()
-        .child(el().grow(1.0).min_w(0.0).child(text(e.to_string()).font(theme::hint()).color(c(PARCHMENT)).wrap()))
-        .child(button("Dismiss", Look::Quiet, "dismiss").on_press(|s: &mut State| s.error = None))
+        .child(el().grow(1.0).min_w(0.0).child(text(e.to_string()).font(theme::body()).color(c(PARCHMENT)).wrap()))
+        .child(button("Dismiss", Look::Secondary, "dismiss").on_press(|s: &mut State| s.error = None))
 }
 
-/// The strip, then the app's name on the list. The form has its own title
-/// under the strip, so two titles do not compete.
+/// The corridor: real tiles on the tileset's own stone ground, framed like
+/// a window onto the map. The strip keeps its own width; it never stretches.
+fn corridor(s: &State) -> El {
+    let strip = row()
+        .padding(CELL)
+        .fill(c(STONE))
+        .border(1.0, c(EDGE))
+        .children(tiles::STRIP.iter().map(|&t| tile_icon(s.chrome(), t, TILE_SCALE)));
+    row().w_full().child(strip)
+}
+
+/// The strip, then the app's name, on the list. The form has its own title
+/// under the strip, so two titles do not compete there.
 fn masthead(s: &State) -> El {
-    let strip = row().children(tiles::STRIP.iter().map(|&t| tile_icon(s.chrome(), t, TILE_SCALE)));
-    let head = col().gap(CELL).w_full().child(strip);
     if s.screen == Screen::Edit {
-        return head;
+        return corridor(s);
     }
-    head.child(el().h(CELL))
+    col()
+        .w_full()
+        .pb(3.0 * CELL)
+        .border_sides([0.0, 0.0, 1.0, 0.0], c(EDGE))
+        .child(corridor(s))
+        .child(el().h(3.0 * CELL))
         .child(text("NetHack Tiles Client").font(theme::title()).color(c(PARCHMENT)))
         .child(
             text("Play on the public servers, with tiles. Your scores stay on their leaderboards.")
@@ -518,6 +540,12 @@ fn masthead(s: &State) -> El {
         )
 }
 
+/// One server: the door tile when selected, a wall when not; the name over
+/// where it runs; the version; and Edit in a cell of its own.
+///
+/// The name and the "where" text have a line each. A long local command
+/// path can then never take the name's room: the path is cut in the middle,
+/// which keeps both the root and the binary's name in view.
 fn server_row(s: &State, p: &Profile) -> El {
     let on = s.selected.as_deref() == Some(p.id.as_str());
     let id = p.id.clone();
@@ -530,21 +558,28 @@ fn server_row(s: &State, p: &Profile) -> El {
         .cursor(Cursor::Pointer)
         .grow(1.0)
         .min_w(0.0)
-        .h(6.0 * CELL)
-        .pl(CELL)
+        .h(7.0 * CELL)
+        .pl(2.0 * CELL - 2.0)
         .pr(2.0 * CELL)
         .gap(2.0 * CELL)
         .items_center()
-        .hover(c(PANEL_LIFT))
+        .border_sides([0.0, 0.0, 0.0, 2.0], c(if on { GOLD } else { PANEL }))
+        .fill(c(if on { PANEL_LIFT } else { PANEL }))
+        .hover_fill(c(PANEL_LIFT))
         .child(tile_icon(s.chrome(), if on { tiles::OPEN_DOOR } else { tiles::VERTICAL_WALL }, TILE_SCALE))
         .child(
-            row()
+            col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0 * CELL)
-                .items_center()
-                .child(text(server_name(p)).font(theme::body()).color(c(PARCHMENT)).truncate())
-                .child(text(server_where(p)).font(theme::hint()).color(c(PARCHMENT_DIM)).truncate()),
+                .gap(CELL / 2.0)
+                .child(text(server_name(p)).key(format!("name-{}", p.id)).font(theme::strong()).color(c(PARCHMENT)).truncate())
+                .child(
+                    text(server_where(p))
+                        .key(format!("where-{}", p.id))
+                        .font(theme::small())
+                        .color(c(PARCHMENT_DIM))
+                        .truncate_middle(),
+                ),
         )
         .child(
             el().h(3.0 * CELL)
@@ -558,41 +593,60 @@ fn server_row(s: &State, p: &Profile) -> El {
     let profile = p.clone();
     let edit = button("Edit", Look::Quiet, &format!("edit-{}", p.id))
         .label(format!("Edit {}", server_name(p)))
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| open_form(s, profile.clone(), false, tx));
-    row()
-        .w_full()
+        .h(7.0 * CELL)
+        .px(3.0 * CELL)
+        .radius(0.0)
+        .focus_ring(1.0, -1.0, c(GOLD))
         .fill(c(PANEL))
-        .border_sides([0.0, 0.0, 0.0, 2.0], c(if on { STONE } else { PANEL }))
-        .pr(CELL)
-        .items_center()
-        .child(main)
-        .child(edit)
+        .border_sides([0.0, 0.0, 0.0, 1.0], c(EDGE))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| open_form(s, profile.clone(), false, tx));
+    row().w_full().items_center().child(main).child(edit)
 }
 
-fn server_list(s: &State) -> El {
-    let head = row()
+/// No servers yet: say what to add, and offer the one action.
+fn empty_state() -> El {
+    col()
+        .key("empty")
         .w_full()
-        .justify_between()
-        .items_center()
-        .child(text("Servers").font(theme::section()).color(c(PARCHMENT)))
-        .child(button("Add server", Look::Secondary, "add-server").on_press_tx(add_server));
-    let body = if s.profiles.is_empty() {
-        let empty = s.loaded.then(|| {
+        .padding(3.0 * CELL)
+        .gap(2.0 * CELL)
+        .items_start()
+        .border(1.0, c(EDGE))
+        .border_dash(4.0, 4.0)
+        .child(
             text(
-                "Nothing here yet. Add nethack.alt.org or hardfought.org, or point a profile at a \
+                "No servers yet. Add nethack.alt.org or us.hardfought.org, or point one at a \
                  NetHack installed on this computer.",
             )
             .font(theme::body())
             .color(c(PARCHMENT_DIM))
-            .wrap()
-        });
-        col().w_full().py(2.0 * CELL).children(empty)
+            .wrap(),
+        )
+        .child(button("Add server", Look::Primary, "add-first").on_press_tx(add_server))
+}
+
+fn server_list(s: &State) -> El {
+    let empty = s.profiles.is_empty();
+    let head = row()
+        .w_full()
+        .h(4.0 * CELL)
+        .justify_between()
+        .items_center()
+        .child(text("Servers").font(theme::section()).color(c(PARCHMENT)))
+        // The empty state has its own button; two would compete.
+        .children((!empty).then(|| button("Add server", Look::Secondary, "add-server").on_press_tx(add_server)));
+    let body = if empty {
+        // Nothing shows while the profiles load, so the empty state never
+        // flashes up before a list.
+        col().w_full().children(s.loaded.then(empty_state))
     } else {
-        col().w_full().gap(CELL).children(s.profiles.iter().map(|p| server_row(s, p)))
+        // The edge colour shows through one-point gaps between and around
+        // the rows, so they read as one table.
+        col().w_full().gap(1.0).padding(1.0).fill(c(EDGE)).children(s.profiles.iter().map(|p| server_row(s, p)))
     };
     let status = status_line(s.status.as_ref());
     // The prompt has no use until there is a server to click.
-    let status = if status.is_empty() && !s.profiles.is_empty() { "Click a server to connect.".to_string() } else { status };
+    let status = if status.is_empty() && !empty { "Click a server to connect.".to_string() } else { status };
     col()
         .gap(2.0 * CELL)
         .w_full()
@@ -601,41 +655,61 @@ fn server_list(s: &State) -> El {
         .children((!status.is_empty()).then(|| text(status).font(theme::hint()).color(c(PARCHMENT_DIM)).wrap()))
 }
 
-fn colophon() -> El {
-    let link = |label: &str, key: &str, url: &'static str| {
-        button(label, Look::Quiet, key).px(0.0).role("link").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+/// A link out of the app: dim text that turns gold on hover and focus. It
+/// has no padding, so its text lines up with the column's edges.
+fn link(label: &str, key: &str, url: &'static str) -> El {
+    el().key(key.to_string())
+        .role("link")
+        .label(label)
+        .focusable(true)
+        .focus_ring(1.0, 2.0, c(GOLD))
+        .cursor(Cursor::Pointer)
+        .hover_group()
+        .h(3.0 * CELL)
+        .center_y()
+        .child(text(label).font(theme::hint()).color(c(PARCHMENT_DIM)).group_color(c(GOLD)))
+        .on_press_tx(move |_: &mut State, tx: &mut Tx| {
             let _ = tx.open_url(url);
         })
-    };
-    row()
-        .w_full()
-        .gap(CELL)
-        .items_center()
-        .child(link("by @statico", "author", AUTHOR_URL))
-        .child(text("·").font(theme::hint()).color(c(PARCHMENT_DIM)))
-        .child(link("source on GitHub", "source", REPO_URL))
 }
 
-/// The list and the form: one centred column that scrolls.
-fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+/// Credits on the floor of the window: one link at each end, so no
+/// separator is needed between them.
+fn colophon() -> El {
+    row()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .child(link("Made by @statico", "author", AUTHOR_URL))
+        .child(link("Source on GitHub", "source", REPO_URL))
+}
+
+/// The list and the form: one centred column that scrolls, under a band
+/// kept clear for the macOS window buttons. The colophon stays on the
+/// window's floor, outside the scroll, so it never floats up into a short
+/// page or drops out of sight under a long one.
+fn page(s: &State, k: &Kit, layer: &mut Vec<El>, inset: f32) -> El {
     let content = match s.screen {
         Screen::List => server_list(s),
         Screen::Edit => profile_form::view(s, k, layer),
     };
-    let column = col()
-        .w_full()
-        .max_w(90.0 * CELL)
-        .self_center()
-        .px(3.0 * CELL)
-        .pt(5.0 * CELL)
-        .pb(3.0 * CELL)
-        .gap(4.0 * CELL)
+    let measure = || col().w_full().max_w(90.0 * CELL).self_center().px(3.0 * CELL);
+    let column = measure()
+        // The band already gives the top some air.
+        .pt(if inset > 0.0 { 2.0 * CELL } else { 5.0 * CELL })
+        .pb(4.0 * CELL)
+        .gap(3.0 * CELL)
         .child(masthead(s))
         .children(s.error.as_deref().map(error_banner))
-        .child(content)
-        .child(el().grow(1.0))
-        .child(colophon());
-    col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(column)
+        .child(content);
+    col()
+        .w_full()
+        .h_full()
+        .child(el().w_full().h(inset).window_drag())
+        .child(col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).child(column))
+        // The rule runs the full width, so the page reads as scrolling
+        // under a floor, not as cut off by a line in the column.
+        .child(col().w_full().border_sides([1.0, 0.0, 0.0, 0.0], c(EDGE)).child(measure().py(CELL).child(colophon())))
 }
 
 /// The play screen: the bar, the banners, then the terminal with the
@@ -870,7 +944,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     let body = match &s.play {
         Some(play) => play_screen(s, play, cx.titlebar_inset(), &k, &mut layer),
-        None => page(s, &k, &mut layer),
+        None => page(s, &k, &mut layer, theme::titlebar_inset(cx)),
     };
     rune_kit::root(el().w_full().h_full().fill(c(DEEP)).child(body), layer)
 }
@@ -889,7 +963,8 @@ fn sample_profiles() -> Vec<Profile> {
     let mut local = new_profile("vanilla-3.6.7-16", 3);
     local.name = "This computer".into();
     local.transport = Transport::Local;
-    local.command = "/opt/homebrew/bin/nethack".into();
+    // Long on purpose: a path this long must not push the name out.
+    local.command = "/Users/username/src/nethack/NetHack-3.7/build/install/games/lib/nethack".into();
     vec![nao, hdf, local]
 }
 
@@ -970,9 +1045,8 @@ fn scene_play_banners(s: &mut State) {
     }
 }
 
-/// Opens the window and runs until it closes.
-pub fn run() {
-    let spec = AppSpec::<State> {
+fn spec() -> AppSpec<State> {
+    AppSpec::<State> {
         min_size: Some((80.0 * CELL, 50.0 * CELL)),
         fonts: theme::FONTS,
         families: theme::FAMILIES,
@@ -989,8 +1063,12 @@ pub fn run() {
             ("play-banners", scene_play_banners),
         ],
         ..AppSpec::new("NetHack Tiles Client", (1100.0, 760.0), || State::new(None), view)
-    };
-    let app = App::new(spec);
+    }
+}
+
+/// Opens the window and runs until it closes.
+pub fn run() {
+    let app = App::new(spec());
     let handle = app.handle();
     let for_init = handle.clone();
     app.init(move || State::new(Some(for_init)))
@@ -1111,5 +1189,33 @@ mod tests {
         let sheet = s.sheets.get("vanilla-5.0.0-16").expect("the 5.0 sheet is bundled");
         assert_eq!(term.paint(Some(("vanilla-5.0.0-16", sheet)), false), None, "the sheet must match");
         assert!(term.drawn > 50, "only {} tiles drawn", term.drawn);
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use rune::{ElementInfo, Env};
+
+    /// The text element keyed `<prefix>-<id>` in the row whose name is `name`.
+    fn in_row(all: &[ElementInfo], prefix: &str, name: &str) -> ElementInfo {
+        let id = all
+            .iter()
+            .find_map(|e| (e.text.as_deref() == Some(name)).then(|| e.key.clone()).flatten())
+            .and_then(|k| k.strip_prefix("name-").map(str::to_string))
+            .unwrap_or_else(|| panic!("no name {name}"));
+        all.iter().find(|e| e.key.as_deref() == Some(&format!("{prefix}-{id}"))).cloned().expect("no such key")
+    }
+
+    /// A long local command must give way to the server's name: at the
+    /// minimum window width the name shows in full, and the path is cut.
+    #[test]
+    fn a_long_path_never_cuts_the_name() {
+        let mut rt = App::new(spec()).headless_runtime((80.0 * CELL, 600.0), Env::new(false, 1.0));
+        rt.update(|s, _| scene_list(s));
+        rt.frame(0.0);
+        let all = rt.elements();
+        assert!(!in_row(&all, "name", "This computer").text_cut, "the name is cut");
+        assert!(in_row(&all, "where", "This computer").text_cut, "the path fits, so the test proves nothing");
     }
 }
