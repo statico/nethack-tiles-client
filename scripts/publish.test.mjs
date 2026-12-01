@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { platformAssetsReady, releaseNotes, tagBeforeChanges } from "./ship.mjs";
+import { platformAssetsReady, releaseNotes, tagBeforeChanges } from "./publish.mjs";
 
 const REPO = "https://github.com/statico/nethack-tiles-client";
 

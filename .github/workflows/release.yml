@@ -1,57 +1,31 @@
 name: Release
 
-# Pushing a tag is the whole trigger: `pnpm run release` makes the tag, this
-# builds it. The GitHub release is left as a draft, so nothing reaches anyone
-# until it is published by hand — which is also what updates the Homebrew tap
-# (see tap.yml).
+# `pnpm run release` checks the tree and starts this. It builds main with the
+# new version written in, and only when every platform has built does it make
+# the version-bump commit, the tag and the release. A failed run leaves the
+# repository as it was.
+run-name: Release ${{ inputs.version }}
+
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing tag to build, e.g. v0.1.1
+      version:
+        description: Version to release, x.y.z
         required: true
 
+concurrency: release
+
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  VERSION: ${{ inputs.version }}
   # Must match PACKAGER_VERSION in scripts/release-macos.mjs: the tap and the
   # scripts depend on the names it gives its output.
   PACKAGER_VERSION: 0.11.8
 
 jobs:
-  # One job makes the draft before the builds start. GitHub allows more than
-  # one draft for the same tag, so two builds that each made their own would
-  # split the assets between two releases.
-  draft:
-    name: Draft
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "$TAG already has a release"
-            exit 0
-          fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "NetHack Tiles Client $TAG" \
-            --notes "Download the build for your platform below.
-
-          The macOS .dmg is signed and notarised, so it opens like any other
-          app. The Windows .msi is unsigned, so SmartScreen asks for
-          \"More info > Run anyway\" on the first launch."
-
   build:
     name: ${{ matrix.name }}
-    needs: draft
     runs-on: ${{ matrix.platform }}
-    permissions:
-      contents: write
     strategy:
-      fail-fast: false
       matrix:
         include:
           # macOS has a job of its own below: it signs and notarises, which
@@ -65,8 +39,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ env.TAG }}
+
+      - name: Write the version
+        run: node scripts/publish.mjs --write ${{ env.VERSION }}
 
       - name: Linux build dependencies
         if: runner.os == 'Linux'
@@ -102,35 +77,29 @@ jobs:
       - name: Package
         run: cargo packager --config Packager.toml --formats ${{ matrix.formats }}
 
-      - name: Upload
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          files=(target/release/packages/*.{deb,AppImage,msi,exe})
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "the packager made nothing to upload" >&2
-            exit 1
-          fi
-          gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            target/release/packages/*.deb
+            target/release/packages/*.AppImage
+            target/release/packages/*.msi
+            target/release/packages/*.exe
+          if-no-files-found: error
 
-  # The same script a Mac runs by hand: it builds both architectures, joins
-  # them, notarises the .app and then the .dmg, checks both with spctl, and
-  # uploads only if both pass. An unsigned .dmg would be worse than none: it
-  # downloads fine and then tells the player the app is damaged.
+  # The same script a Mac can run by hand: it builds both architectures, joins
+  # them, notarises the .app and then the .dmg, and checks both with spctl. An
+  # unsigned .dmg would be worse than none: it downloads fine and then tells
+  # the player the app is damaged.
   macos:
     name: macOS
-    needs: draft
     runs-on: macos-26
     timeout-minutes: 60
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ env.TAG }}
+
+      - name: Write the version
+        run: node scripts/publish.mjs --write ${{ env.VERSION }}
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -164,9 +133,8 @@ jobs:
           security find-identity -p codesigning -v "$keychain" \
             | grep "Developer ID Application"
 
-      - name: Build, notarise and upload
+      - name: Build and notarise
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
@@ -182,5 +150,43 @@ jobs:
             echo "APPLE_API_KEY_P8 is neither a .p8 key nor base64 of one."; \
             echo "Paste the file, or base64 -i AuthKey_KEYID.p8 | pbcopy."; \
             exit 1; }
-          APPLE_API_KEY_PATH="$RUNNER_TEMP/asc.p8" node scripts/release-macos.mjs
+          APPLE_API_KEY_PATH="$RUNNER_TEMP/asc.p8" node scripts/release-macos.mjs --no-upload
           rm "$RUNNER_TEMP/asc.p8"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS
+          path: target/universal-apple-darwin/release/packages/*.dmg
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [build, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Release notes come from the commits since the last tag.
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Commit, tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/publish.mjs ${{ env.VERSION }}
+
+  # A release that GITHUB_TOKEN creates starts no other workflow, so the tap
+  # is called from here rather than left to its `release` trigger.
+  tap:
+    name: Tap
+    needs: publish
+    uses: ./.github/workflows/tap.yml
+    with:
+      tag: v${{ inputs.version }}
+    secrets: inherit

@@ -196,37 +196,35 @@ whatever NetHack is installed on this machine and checks that it draws.
 ## Releasing
 
 ```sh
-pnpm run ship                # 0.1.2 -> 0.1.3
-pnpm run ship -- minor       # 0.1.2 -> 0.2.0
-pnpm run ship -- 1.0.0       # exactly that
-pnpm run ship -- --dry-run   # say what would happen, do nothing
+pnpm run release              # 0.2.0 -> 0.2.1
+pnpm run release -- minor     # 0.2.0 -> 0.3.0
+pnpm run release -- 1.0.0     # exactly that
+pnpm run release -- --dry-run # check, start nothing
 ```
 
-That is the whole release. In order it bumps the version in the four files that
-have to agree (`package.json`, `Cargo.toml`, `Packager.toml`, `Cargo.lock`),
-commits, tags, pushes, waits for `release.yml` to build with cargo-packager and
-attach the signed and notarised macOS `.dmg`, the Windows `.msi` and the Linux
-`.deb`/`.AppImage`, writes the release notes from the commit subjects since the
-last tag, publishes, and waits for the Homebrew tap to catch up.
+That checks that you are on a clean `main` that matches `origin/main` and that
+the tag is new, then starts the Release workflow. The workflow does the rest:
 
-It runs its checks *before* the bump: clean tree, on `main`, and `gh` logged
-in. Every one of those has cost a release.
+1. Builds `main` with the new version written in: the macOS `.dmg` (signed and
+   notarised), the Windows `.msi` and setup `.exe`, and the Linux `.deb` and
+   `.AppImage`.
+2. Once all three platforms have built, makes the version-bump commit through
+   the GitHub API (so GitHub signs it), tags it, publishes the release with
+   notes from the commit subjects since the last tag, and moves `main` to it.
+3. Points the Homebrew cask in
+   [statico/homebrew-tap](https://github.com/statico/homebrew-tap) at the new
+   `.dmg`.
 
-If a later step fails, the tag already exists and rerunning from the bump would
-be wrong. Pick up where it stopped:
-
-```sh
-pnpm run ship -- --finish       # notes, publish, tap
-```
+Nothing is committed until every build has passed, so a failed run leaves the
+repository untouched: fix it and release again. If `main` moves while the
+builds run, the publish step stops rather than release an old commit.
 
 ### The macOS build
 
-The `macos` job in `release.yml` builds a universal `.dmg`, signs it, sends the
-`.app` and then the `.dmg` to Apple to be notarised, staples both, checks both
-with `spctl` the way Gatekeeper will, and attaches the `.dmg` to the draft. It
-refuses to upload a build Apple rejected, because signing and notarisation fail
-separately and an unnotarised `.dmg` looks perfectly fine on the machine that
-made it.
+The `macos` job builds a universal `.dmg`, signs it, sends the `.app` and then
+the `.dmg` to Apple to be notarised, staples both, and checks both with `spctl`
+the way Gatekeeper will. Signing and notarisation fail separately, and an
+unnotarised `.dmg` looks perfectly fine on the machine that made it.
 
 It needs these repository secrets:
 
@@ -238,12 +236,15 @@ It needs these repository secrets:
 - **`APPLE_API_KEY_P8`**: an App Store Connect API key (Users and Access ▸
   Integrations), the `.p8` file pasted as is or as base64.
 - **`APPLE_API_KEY_ID`** and **`APPLE_API_ISSUER_ID`**: shown beside that key.
+- **`TAP_GITHUB_TOKEN`**: a fine-grained PAT with `contents: write` on
+  `statico/homebrew-tap`. The built-in `GITHUB_TOKEN` cannot reach another
+  repository.
 
-The same script runs on a Mac with the certificate in its login keychain:
+The same script builds on a Mac with the certificate in its login keychain,
+which is the way to test the macOS packaging without a release:
 
 ```sh
-pnpm run release:macos                   # build, notarise, upload
-pnpm run release:macos -- --skip-build   # just the upload, without rebuilding
+pnpm run release:macos -- --no-upload
 ```
 
 There it reads the notary key from `.env.release` (see
@@ -259,30 +260,7 @@ security add-generic-password -s nethack-tiles-notary -a you@example.com -w
 The team ID is in `scripts/release-macos.mjs`, which is not a secret: it is
 already embedded in the signature of every build.
 
-### Publishing
-
-Publishing the draft on GitHub starts `tap.yml`, which checksums the `.dmg` and
-rewrites `Casks/nethack-tiles-client.rb` in
-[statico/homebrew-tap](https://github.com/statico/homebrew-tap).
-
-**Upload the macOS build before publishing.** Publishing is the only thing that
-starts the tap job, so a `.dmg` that arrives afterwards updates nothing — the
-tap keeps offering the previous version. `pnpm run release:macos` refuses to
-upload to an already-published release for this reason. If it happens anyway,
-recover with:
-
-```sh
-pnpm run release:macos -- --skip-build --force
-gh workflow run tap.yml -f tag=v0.1.2
-```
-
-Two things have to be set up on the repo first:
-
-- **`TAP_GITHUB_TOKEN`** — a fine-grained PAT with `contents: write` on
-  `statico/homebrew-tap`. The built-in `GITHUB_TOKEN` cannot reach another
-  repository, so without this the tap step is the one that fails.
-- **The first cask** — `tap.yml` writes `Casks/nethack-tiles-client.rb`, but
-  the tap's README lists what it carries and is not touched by the workflow.
+To point the cask at a release again: `gh workflow run tap.yml -f tag=v0.2.1`.
 
 ## How tiles work
 
@@ -544,12 +522,13 @@ fonts/                   PT Mono and its licence
 Packager.toml            cargo-packager settings
 scripts/
   version.mjs            rewrites the version in each file that carries it
-  release.mjs            bump, commit, tag
+  release.mjs            checks the tree, starts the Release workflow
+  publish.mjs            the bump commit, tag, release and notes, in CI
   cask.mjs               renders the Homebrew cask
 .github/workflows/
   ci.yml                 tests and clippy on every push
-  release.yml            builds a tag into a draft release
-  tap.yml                points the Homebrew cask at a published release
+  release.yml            builds every platform and publishes
+  tap.yml                points the Homebrew cask at a release
 ```
 
 ## The icon

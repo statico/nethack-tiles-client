@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Builds, signs, notarises and uploads the macOS release from this machine.
+ * Builds, signs and notarises the macOS release.
  *
- * The signing key stays in the login keychain instead of being exported to a
- * CI secret, which is why `release.yml` builds Windows and Linux but not this.
- * The Apple ID and its app-specific password are read from the keychain too,
- * so nothing has to be kept in a shell profile to make a release:
+ * The Release workflow runs this with `--no-upload` and publishes the .dmg
+ * itself. On a Mac it tests the macOS build without a release. The signing
+ * identity comes from the keychain. The Apple ID and its app-specific password
+ * can come from the keychain too:
  *
  *   security add-generic-password -s nethack-tiles-notary -a you@example.com -w
  *
@@ -32,16 +32,12 @@
  * file is ignored by git; `.env.release.example` shows what goes in it. A
  * variable already in the environment wins over the file.
  *
- * Run this after `pnpm run release` has tagged the version and the tag has been
- * pushed, so there is a draft release to attach to:
- *
- *   pnpm run release:macos
- *   pnpm run release:macos -- --skip-build   # re-verify and upload what is built
  *   pnpm run release:macos -- --no-upload    # build and verify, attach nothing
+ *   pnpm run release:macos -- --skip-build   # re-verify and upload what is built
  *   pnpm run release:macos -- --force        # upload to an already-published release
  *
- * Upload before publishing the draft. Publishing is what starts the Homebrew
- * tap job, and that job needs this build to already be attached.
+ * An upload goes to a draft release only, unless `--force` is given: a .dmg
+ * that changes under a published release no longer matches the cask.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -201,7 +197,7 @@ function main() {
   }
 
   // Nobody remembers three exports at release time. A variable that is already
-  // set wins, so a one-off `APPLE_API_KEY_OP=... pnpm run ship` still works.
+  // set wins, so a one-off `APPLE_API_KEY_OP=... pnpm run release:macos` still works.
   const envFile = join(ROOT, ".env.release");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
 
@@ -210,8 +206,8 @@ function main() {
   const upload = !argv.includes("--no-upload");
   const force = argv.includes("--force");
 
-  // Everything a build needs, checked without doing one, so `ship` can stop
-  // before it commits rather than after it compiles.
+  // Everything a build needs, checked without doing one, so a run can stop
+  // before it compiles rather than after.
   if (argv.includes("--check")) {
     requireTargets();
     requirePackager();

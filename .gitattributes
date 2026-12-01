@@ -1,0 +1,7 @@
+# Windows runners check out with CRLF by default, and the release rewrites the
+# version in Cargo.toml and friends with patterns that expect LF.
+* text=auto eol=lf
+*.png binary
+*.icns binary
+*.ico binary
+*.ttf binary

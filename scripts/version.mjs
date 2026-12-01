@@ -3,7 +3,7 @@
  * of each one is a pure function with a test rather than a sed line in a
  * release script nobody can run twice.
  *
- * @see release.mjs for the command that uses these.
+ * @see publish.mjs for the command that uses these.
  */
 
 /** X.Y.Z and nothing else: no `v` prefix, no `-beta.1` suffix. */
@@ -173,4 +173,27 @@ function firstHeader(text) {
 /** @param {string} s */
 function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** The crate name, as Cargo.lock files it. */
+const CRATE = "nethack-tiles-client";
+
+/**
+ * Every file that records the version, rewritten to `version`.
+ *
+ * pnpm-lock.yaml is not here on purpose: it records dependencies, not this
+ * package's own version, so a bump leaves it untouched.
+ *
+ * @param {(file: string) => string} read the current text of a file
+ * @param {string} version
+ * @returns {Record<string, string>} new text, by path from the repository root
+ */
+export function versionedFiles(read, version) {
+  return {
+    "package.json": withJsonVersion(read("package.json"), version),
+    "Cargo.toml": withCargoVersion(read("Cargo.toml"), version),
+    // The packager names every .dmg, .msi and .deb from this one.
+    "Packager.toml": withTomlString(read("Packager.toml"), null, "version", version),
+    "Cargo.lock": withLockVersion(read("Cargo.lock"), CRATE, version),
+  };
 }

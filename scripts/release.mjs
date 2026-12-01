@@ -1,34 +1,26 @@
 #!/usr/bin/env node
 /**
- * Cuts a release: bumps the version everywhere it is written down, commits it,
- * and tags it. Pushing the tag is what actually builds and publishes — see
- * .github/workflows/release.yml.
+ * Starts a release. The Release workflow on GitHub does the rest: it builds
+ * macOS, Windows and Linux, makes the version-bump commit, tags it, publishes
+ * the release with notes, and updates the Homebrew tap.
  *
- *   pnpm run release              # 0.1.0 -> 0.1.1, the usual dot release
- *   pnpm run release -- minor     # 0.1.1 -> 0.2.0
+ *   pnpm run release              # 0.2.0 -> 0.2.1
+ *   pnpm run release -- minor     # 0.2.0 -> 0.3.0
  *   pnpm run release -- 1.0.0     # exactly that
- *   pnpm run release -- --dry-run # say what would happen, change nothing
- *   pnpm run release -- --push    # push the commit and tag when done
+ *   pnpm run release -- --dry-run # say what would happen, start nothing
+ *
+ * The workflow builds origin/main, so this checks first that it is the commit
+ * in front of you.
  */
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  cargoVersion,
-  nextVersion,
-  withCargoVersion,
-  withJsonVersion,
-  withLockVersion,
-  withTomlString,
-} from "./version.mjs";
+import { cargoVersion, nextVersion } from "./version.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-
-/** The crate name, as Cargo.lock files it. */
-const CRATE = "nethack-tiles-client";
 
 try {
   main();
@@ -40,85 +32,30 @@ try {
 function main() {
   const argv = process.argv.slice(2);
   const dryRun = argv.includes("--dry-run");
-  const push = argv.includes("--push");
-  const anyBranch = argv.includes("--any-branch");
   const bump = argv.find((a) => !a.startsWith("--")) ?? "patch";
 
   const current = cargoVersion(readFileSync(join(ROOT, "Cargo.toml"), "utf8"));
   const version = nextVersion(current, bump);
   const tag = `v${version}`;
 
-  if (!dryRun) {
-    requireCleanTree();
-    requireReleaseBranch(anyBranch);
-    requireUnusedTag(tag);
+  if (git(["rev-parse", "--abbrev-ref", "HEAD"]).trim() !== "main") fail("releases come from main");
+  if (git(["status", "--porcelain"]).trim()) fail("the working tree has uncommitted changes");
+  git(["fetch", "--quiet", "--tags", "origin", "main"]);
+  if (git(["tag", "--list", tag]).trim()) fail(`${tag} already exists`);
+  if (git(["rev-parse", "HEAD"]).trim() !== git(["rev-parse", "origin/main"]).trim()) {
+    fail("HEAD and origin/main differ. Push or pull first.");
   }
-
-  /** @type {Array<[string, (text: string) => string]>} */
-  const edits = [
-    // pnpm-lock.yaml is not here on purpose: it records dependencies, not
-    // this package's own version, so a bump leaves it untouched.
-    ["package.json", (t) => withJsonVersion(t, version)],
-    ["Cargo.toml", (t) => withCargoVersion(t, version)],
-    // The packager names every .dmg, .msi and .deb from this one.
-    ["Packager.toml", (t) => withTomlString(t, null, "version", version)],
-    ["Cargo.lock", (t) => withLockVersion(t, CRATE, version)],
-  ];
 
   console.log(`${current} -> ${version}`);
-  for (const [file, edit] of edits) {
-    const path = join(ROOT, file);
-    const updated = edit(readFileSync(path, "utf8"));
-    if (dryRun) {
-      console.log(`  would write ${file}`);
-      continue;
-    }
-    writeFileSync(path, updated);
-    console.log(`  wrote ${file}`);
-  }
-
   if (dryRun) {
-    console.log(`would commit and tag ${tag}`);
+    console.log("dry run: the workflow was not started");
     return;
   }
-
-  git(["add", ...edits.map(([file]) => file)]);
-  git(["commit", "-m", `Release ${tag}`]);
-  git(["tag", "-a", tag, "-m", `Release ${tag}`]);
-  console.log(`committed and tagged ${tag}`);
-
-  if (push) {
-    git(["push", "origin", "HEAD"]);
-    git(["push", "origin", tag]);
-    console.log(`pushed ${tag}; the release workflow takes it from here`);
-  } else {
-    console.log(`nothing is published yet. To publish:\n  git push origin HEAD ${tag}`);
-  }
-}
-
-/**
- * A release has to describe a commit, and a dirty tree means the build would
- * come from something nobody can check out again.
- */
-function requireCleanTree() {
-  if (git(["status", "--porcelain"]).trim()) {
-    fail("the working tree has uncommitted changes; commit or stash them first");
-  }
-}
-
-/** @param {boolean} anyBranch */
-function requireReleaseBranch(anyBranch) {
-  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]).trim();
-  if (branch !== "main" && !anyBranch) {
-    fail(`releases come from main, not ${branch} (--any-branch to override)`);
-  }
-}
-
-/** @param {string} tag */
-function requireUnusedTag(tag) {
-  if (git(["tag", "--list", tag]).trim()) {
-    fail(`${tag} already exists`);
-  }
+  execFileSync("gh", ["workflow", "run", "release.yml", "-f", `version=${version}`], {
+    cwd: ROOT,
+    stdio: "inherit",
+  });
+  console.log("Started. Follow it with: gh run watch $(gh run list --workflow release.yml -L1 --json databaseId -q '.[0].databaseId')");
 }
 
 /**

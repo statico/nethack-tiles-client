@@ -164,44 +164,54 @@ Windows build.
 
 ## Releases
 
-One command does the whole release.
+When the user says "do a release", do these steps:
+
+1. Make sure that `main` is clean and pushed.
+2. Run `pnpm run release`. This is a patch release. Use `-- minor` or
+   `-- x.y.z` if the user asks for a different version.
+3. Watch the run until it ends: `gh run watch <id> --exit-status`.
+4. Pull `main`. The workflow adds the version-bump commit to it.
+5. Add the thanks to the notes (see below).
+6. Tell the user the release URL, and the version that the Homebrew tap shows.
 
 ```sh
-pnpm run ship              # 0.1.2 -> 0.1.3
-pnpm run ship -- minor     # 0.1.2 -> 0.2.0
-pnpm run ship -- --dry-run # show the changes, write nothing
+pnpm run release              # 0.2.0 -> 0.2.1
+pnpm run release -- minor     # 0.2.0 -> 0.3.0
+pnpm run release -- --dry-run # check, start nothing
 ```
 
-It bumps the version in the four files that record it (`package.json`,
-`Cargo.toml`, `Packager.toml`, `Cargo.lock`),
-commits, tags, pushes, waits for the workflow to build macOS, Windows and Linux
-with cargo-packager, writes the release notes from the commit subjects,
-publishes, and waits for the Homebrew tap.
+`scripts/release.mjs` checks that you are on `main`, that the tree is clean,
+that `HEAD` is `origin/main`, and that the tag is new. Then it starts the
+Release workflow. The workflow builds `main` with the new version written into
+the checkout, for macOS, Windows and Linux. When all three builds pass,
+`scripts/publish.mjs` does these steps:
+
+- It makes the version-bump commit through the GitHub API. GitHub signs that
+  commit, so it shows Verified.
+- It tags the commit.
+- It publishes the release with all the files and notes from the commit
+  subjects.
+- It moves `main` to the commit.
+
+The workflow then calls `tap.yml`, which updates the Homebrew cask.
+
+A failed run changes nothing in the repository. Fix the cause, push, and run
+the release again. If `main` moves during the build, the publish step stops.
+Run the release again.
 
 The macOS job signs with the Developer ID certificate and notarises with an App
 Store Connect key. Both come from repository secrets: `APPLE_CERT_P12` (base64
 of the `.p12`), `APPLE_CERT_PASSWORD`, `APPLE_API_KEY_P8` (the `.p8`, raw or
 base64), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`. The job runs
-`scripts/release-macos.mjs`, the same script a Mac can run by hand.
-
-To build macOS on a Mac instead, run `pnpm run release:macos`. Its notary
-credentials come from `.env.release`, which git ignores. Copy
-`.env.release.example` and fill it in. It can name an App Store Connect key by
-path, or by 1Password reference to keep the key off the disk. With no such
-file, the release uses the Apple ID and app-specific password in the
-`nethack-tiles-notary` keychain item.
-
-If a step fails after the tag exists, finish the rest with `pnpm run ship --
---finish`. Do not start again from the bump.
+`scripts/release-macos.mjs --no-upload`. A Mac can run the same script to test
+the macOS build. Its notary credentials come from `.env.release`, which git
+ignores. Copy `.env.release.example` and fill it in.
 
 The notes must thank the people who helped. After the release is published,
 put a line at the top of the notes that names each bug reporter and each
 contributor by GitHub handle, with their issue and pull request numbers. Use
 `gh release edit`. Commit authors do not show who reported a bug, so look at
 the issues that the commits close. Do not thank bots.
-
-The order matters. Publication starts the tap job, and that job reads the macOS
-build from the release. A build that arrives after publication updates nothing.
 
 ### Two things must both carry a notarisation ticket
 
@@ -214,6 +224,6 @@ quarantine flag, and copies out an app that has a ticket.
 A browser sets the quarantine flag on the `.dmg`. The system then checks the
 disk image, not the app inside it. An image without a ticket fails.
 
-`pnpm run release:macos` notarises both. It checks both with `spctl` before it
-uploads anything. Version 0.1.1 shipped without an image ticket. Do not remove
+`scripts/release-macos.mjs` notarises both. It checks both with `spctl` before
+it gives the build to the release. Version 0.1.1 shipped without an image ticket. Do not remove
 these checks.

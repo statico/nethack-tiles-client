@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import {
   cargoVersion,
   nextVersion,
+  versionedFiles,
   withCargoVersion,
   withJsonVersion,
   withLockVersion,
@@ -194,5 +195,22 @@ describe("the files a release bumps", () => {
     const cargo = cargoVersion(readFileSync(new URL("Cargo.toml", root), "utf8"));
     const packager = readFileSync(new URL("Packager.toml", root), "utf8");
     expect(packager).toContain(`\nversion = "${cargo}"\n`);
+  });
+});
+
+describe("versionedFiles", () => {
+  test("writes the version into all four files", () => {
+    // CI builds from main with the new version written into the checkout, and
+    // the publish job commits these same four files. A file left out would
+    // ship a build whose name and contents disagree.
+    const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    const files = versionedFiles(read, "9.8.7");
+    expect(Object.keys(files).sort()).toEqual(
+      ["Cargo.lock", "Cargo.toml", "Packager.toml", "package.json"],
+    );
+    expect(cargoVersion(files["Cargo.toml"])).toBe("9.8.7");
+    expect(JSON.parse(files["package.json"]).version).toBe("9.8.7");
+    expect(files["Packager.toml"]).toContain('\nversion = "9.8.7"\n');
+    expect(files["Cargo.lock"]).toContain('name = "nethack-tiles-client"\nversion = "9.8.7"');
   });
 });
