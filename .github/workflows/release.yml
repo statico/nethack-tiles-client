@@ -54,11 +54,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS is missing on purpose. It is built by `pnpm run release:macos`
-          # on a Mac that already holds the Developer ID key, so the key is
-          # never copied into a CI secret. An unsigned .dmg built here would be
-          # worse than none: it downloads fine and then tells the player the
-          # app is damaged.
+          # macOS has a job of its own below: it signs and notarises, which
+          # these do not.
           - name: Linux
             platform: ubuntu-22.04
             formats: deb,appimage
@@ -122,3 +119,74 @@ jobs:
             exit 1
           fi
           gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+
+  # The same script a Mac runs by hand: it builds both architectures, joins
+  # them, notarises the .app and then the .dmg, checks both with spctl, and
+  # uploads only if both pass. An unsigned .dmg would be worse than none: it
+  # downloads fine and then tells the player the app is damaged.
+  macos:
+    name: macOS
+    needs: draft
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version ${{ env.PACKAGER_VERSION }}
+
+      # codesign reads the identity from the keychain search list, and a runner
+      # starts without one that holds a Developer ID.
+      - name: Load the signing certificate
+        env:
+          CERT: ${{ secrets.APPLE_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ github.run_id }}
+        run: |
+          set -eu
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" \
+            -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          security find-identity -p codesigning -v "$keychain" \
+            | grep "Developer ID Application"
+
+      - name: Build, notarise and upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          # The secret is either the .p8 itself or base64 of it. Take both.
+          if printf '%s' "$API_KEY" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$API_KEY" > "$RUNNER_TEMP/asc.p8"
+          else
+            echo "$API_KEY" | base64 --decode > "$RUNNER_TEMP/asc.p8"
+          fi
+          grep -q "BEGIN PRIVATE KEY" "$RUNNER_TEMP/asc.p8" || { \
+            echo "APPLE_API_KEY_P8 is neither a .p8 key nor base64 of one."; \
+            echo "Paste the file, or base64 -i AuthKey_KEYID.p8 | pbcopy."; \
+            exit 1; }
+          APPLE_API_KEY_PATH="$RUNNER_TEMP/asc.p8" node scripts/release-macos.mjs
+          rm "$RUNNER_TEMP/asc.p8"

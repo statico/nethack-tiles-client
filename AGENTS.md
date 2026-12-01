@@ -175,14 +175,18 @@ pnpm run ship -- --dry-run # show the changes, write nothing
 
 It bumps the version in the four files that record it (`package.json`,
 `src-tauri/Cargo.toml`, `src-tauri/Packager.toml`, `src-tauri/Cargo.lock`),
-commits, tags, pushes, waits for the workflow to build Windows and Linux with
-cargo-packager, builds and notarises macOS on this machine, writes the release notes from the commit subjects, publishes,
-and waits for the Homebrew tap.
+commits, tags, pushes, waits for the workflow to build macOS, Windows and Linux
+with cargo-packager, writes the release notes from the commit subjects,
+publishes, and waits for the Homebrew tap.
 
-Run it on a Mac. The Developer ID key stays in that keychain. The key never
-goes into a repository secret.
+The macOS job signs with the Developer ID certificate and notarises with an App
+Store Connect key. Both come from repository secrets: `APPLE_CERT_P12` (base64
+of the `.p12`), `APPLE_CERT_PASSWORD`, `APPLE_API_KEY_P8` (the `.p8`, raw or
+base64), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`. The job runs
+`scripts/release-macos.mjs`, the same script a Mac can run by hand.
 
-The notary credentials come from `.env.release`, which git ignores. Copy
+To build macOS on a Mac instead, run `pnpm run release:macos`. Its notary
+credentials come from `.env.release`, which git ignores. Copy
 `.env.release.example` and fill it in. It can name an App Store Connect key by
 path, or by 1Password reference to keep the key off the disk. With no such
 file, the release uses the Apple ID and app-specific password in the

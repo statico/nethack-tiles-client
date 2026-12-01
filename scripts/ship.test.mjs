@@ -65,19 +65,22 @@ describe("platformAssetsReady", () => {
   const linux = ["App_0.1.3_amd64.deb", "App_0.1.3_amd64.AppImage", "App-0.1.3-1.x86_64.rpm"];
   const windows = ["App_0.1.3_x64_en-US.msi", "App_0.1.3_x64-setup.exe"];
 
-  test("is true once Windows and Linux have both finished", () => {
-    expect(platformAssetsReady([...linux, ...windows])).toBe(true);
+  const macos = ["NetHack Tiles Client_0.1.3_universal.dmg"];
+
+  test("is true once macOS, Windows and Linux have all finished", () => {
+    expect(platformAssetsReady([...linux, ...windows, ...macos])).toBe(true);
   });
 
   test("is false while only one platform has uploaded", () => {
     expect(platformAssetsReady(linux)).toBe(false);
     expect(platformAssetsReady(windows)).toBe(false);
+    expect(platformAssetsReady(macos)).toBe(false);
   });
 
-  test("does not wait for the macOS build", () => {
-    // The .dmg is built on this machine after the wait, so requiring it here
-    // would wait forever.
-    expect(platformAssetsReady([...linux, ...windows])).toBe(true);
+  test("waits for the macOS build", () => {
+    // CI builds the .dmg too now. Publishing starts the tap job, which reads
+    // the .dmg, so publishing before it arrives would update nothing.
+    expect(platformAssetsReady([...linux, ...windows])).toBe(false);
   });
 
   test("is false for an empty release", () => {

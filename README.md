@@ -207,56 +207,56 @@ pnpm run ship -- --dry-run   # say what would happen, do nothing
 That is the whole release. In order it bumps the version in the four files that
 have to agree (`package.json`, `Cargo.toml`, `Packager.toml`, `Cargo.lock`),
 commits, tags, pushes, waits for `release.yml` to build with cargo-packager and
-attach the Windows `.msi` and the Linux `.deb`/`.AppImage`, builds and
-notarises macOS locally, writes the release notes from the commit subjects
-since the last tag, publishes, and waits for the Homebrew tap to catch up.
+attach the signed and notarised macOS `.dmg`, the Windows `.msi` and the Linux
+`.deb`/`.AppImage`, writes the release notes from the commit subjects since the
+last tag, publishes, and waits for the Homebrew tap to catch up.
 
-It runs its checks *before* the bump rather than after the compile: macOS only,
-clean tree, on `main`, `gh` logged in, both Rust targets installed, and the
-signing certificate and notary password present. Every one of those has cost a
-release.
+It runs its checks *before* the bump: clean tree, on `main`, and `gh` logged
+in. Every one of those has cost a release.
 
 If a later step fails, the tag already exists and rerunning from the bump would
 be wrong. Pick up where it stopped:
 
 ```sh
 pnpm run ship -- --finish       # notes, publish, tap
-pnpm run release:macos -- --skip-build   # just the upload, without rebuilding
 ```
 
 ### The macOS build
 
-macOS is not built in CI. Signing it requires a Developer ID key, and putting
-that key in a GitHub secret means handing a copy of it to every workflow run
-and every action they call. Instead it is built on a Mac that already has the
-key in its keychain:
+The `macos` job in `release.yml` builds a universal `.dmg`, signs it, sends the
+`.app` and then the `.dmg` to Apple to be notarised, staples both, checks both
+with `spctl` the way Gatekeeper will, and attaches the `.dmg` to the draft. It
+refuses to upload a build Apple rejected, because signing and notarisation fail
+separately and an unnotarised `.dmg` looks perfectly fine on the machine that
+made it.
+
+It needs these repository secrets:
+
+- **`APPLE_CERT_P12`**: a **Developer ID Application** certificate and its
+  private key, exported from Keychain Access as `.p12`, then base64:
+  `base64 -i cert.p12 | pbcopy`. Not "Apple Development", which signs for local
+  debugging and cannot be notarised.
+- **`APPLE_CERT_PASSWORD`**: the password the `.p12` was exported with.
+- **`APPLE_API_KEY_P8`**: an App Store Connect API key (Users and Access ▸
+  Integrations), the `.p8` file pasted as is or as base64.
+- **`APPLE_API_KEY_ID`** and **`APPLE_API_ISSUER_ID`**: shown beside that key.
+
+The same script runs on a Mac with the certificate in its login keychain:
 
 ```sh
-pnpm run release:macos
+pnpm run release:macos                   # build, notarise, upload
+pnpm run release:macos -- --skip-build   # just the upload, without rebuilding
 ```
 
-That builds a universal `.dmg`, signs it, sends it to Apple to be notarised,
-staples the ticket, checks the result with `spctl` the way Gatekeeper will, and
-attaches it to the draft. It refuses to upload a build Apple rejected, because
-signing and notarisation fail separately and an unnotarised `.dmg` looks
-perfectly fine on the machine that made it.
+There it reads the notary key from `.env.release` (see
+`.env.release.example`), or else an app-specific password stored in the
+keychain:
 
-It needs two things on that Mac, neither of them in the repo or in a shell
-profile:
+```sh
+security add-generic-password -s nethack-tiles-notary -a you@example.com -w
+```
 
-- A **Developer ID Application** certificate in the login keychain — made at
-  [developer.apple.com](https://developer.apple.com/account/resources/certificates/add),
-  installed by double-clicking the download. Not "Apple Development", which
-  signs for local debugging and cannot be notarised.
-- An **app-specific password** from [appleid.apple.com](https://appleid.apple.com)
-  (Sign-In and Security ▸ App-Specific Passwords), stored in the keychain
-  beside the Apple ID it belongs to:
-
-  ```sh
-  security add-generic-password -s nethack-tiles-notary -a you@example.com -w
-  ```
-
-  `-w` with no value prompts, so the password stays out of shell history.
+`-w` with no value prompts, so the password stays out of shell history.
 
 The team ID is in `scripts/release-macos.mjs`, which is not a secret: it is
 already embedded in the signature of every build.

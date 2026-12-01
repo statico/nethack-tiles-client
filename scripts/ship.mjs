@@ -8,9 +8,9 @@
  *   pnpm run ship -- --dry-run  # say what would happen, change nothing
  *   pnpm run ship -- --finish   # notes, publish and tap for the current version
  *
- * In order: bump and tag, push, wait for the workflow to build Windows and
- * Linux, build and notarise macOS here, write the release notes from the
- * commits, publish, then wait for the Homebrew tap to catch up.
+ * In order: bump and tag, push, wait for the workflow to build macOS, Windows
+ * and Linux, write the release notes from the commits, publish, then wait for
+ * the Homebrew tap to catch up.
  *
  * Everything it does is a step someone used to do by hand, in the one order
  * that works: publishing is what starts the tap job, so the macOS build has to
@@ -28,8 +28,9 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const REPO = "https://github.com/statico/nethack-tiles-client";
 
-/** How long to wait for CI to attach the Windows and Linux builds. */
-const BUILD_TIMEOUT_MS = 25 * 60 * 1000;
+/** How long to wait for CI to attach the builds. Notarising the macOS app
+ * and then its disk image is two round trips to Apple, and is the slow part. */
+const BUILD_TIMEOUT_MS = 60 * 60 * 1000;
 
 /** How long to wait for the tap commit after publishing. */
 const TAP_TIMEOUT_MS = 5 * 60 * 1000;
@@ -94,17 +95,14 @@ export function releaseNotes(commits, { tag, previous, repo }) {
 }
 
 /**
- * Whether CI has finished with the platforms it builds.
- *
- * The macOS build is deliberately not among them: it is made on this machine
- * after this wait, so requiring it here would never return.
+ * Whether CI has attached a build for every platform.
  *
  * @param {string[]} assets
  * @returns {boolean}
  */
 export function platformAssetsReady(assets) {
   const has = (suffix) => assets.some((a) => a.endsWith(suffix));
-  return has(".msi") && (has(".deb") || has(".AppImage"));
+  return has(".dmg") && has(".msi") && (has(".deb") || has(".AppImage"));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -145,16 +143,13 @@ async function main() {
   git(["push", "origin", "HEAD"]);
   git(["push", "origin", tag]);
 
-  step("waiting for the Windows and Linux builds");
+  step("waiting for the macOS, Windows and Linux builds");
   await waitFor(
     BUILD_TIMEOUT_MS,
     () => platformAssetsReady(releaseAssets(tag)),
-    `no Windows or Linux build appeared for ${tag}. Check the Actions tab; ` +
+    `not every build appeared for ${tag}. Check the Actions tab; ` +
       `the rest can be finished with:\n  pnpm run ship -- --finish`,
   );
-
-  step("building, signing and notarising macOS");
-  node(["scripts/release-macos.mjs"]);
 
   await finish(tag, previous);
 }
@@ -204,9 +199,6 @@ async function finish(tag, previous) {
  * nobody merges.
  */
 function preflight() {
-  if (process.platform !== "darwin") {
-    fail("a release includes the macOS build, so it has to run on macOS");
-  }
   if (git(["status", "--porcelain"]).trim()) {
     fail("the working tree has uncommitted changes");
   }
@@ -215,14 +207,6 @@ function preflight() {
   }
   if (spawnSync("gh", ["auth", "status"], { stdio: "ignore" }).status !== 0) {
     fail("gh is not logged in; run: gh auth login");
-  }
-  // Ask release-macos.mjs whether it could build, without building.
-  const check = spawnSync("node", [join(ROOT, "scripts/release-macos.mjs"), "--check"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  });
-  if (check.status !== 0) {
-    fail(`the macOS build is not ready:\n${check.stdout ?? ""}${check.stderr ?? ""}`.trim());
   }
 }
 
