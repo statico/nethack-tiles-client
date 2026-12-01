@@ -15,19 +15,12 @@ default-run = "nethack-tiles-client"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
-# The `_lib` suffix may seem redundant but it is necessary
-# to make the lib name unique and wouldn't conflict with the bin name.
-# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-# Kept as-is through the rename so every `use nethack_tiles_lib::` stays put.
+# The lib name differs from the bin name so their output files do not collide
+# on Windows (https://github.com/rust-lang/cargo/issues/8519). Kept through the
+# rename so every `use nethack_tiles_lib::` stays put.
 name = "nethack_tiles_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
-
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
@@ -36,10 +29,10 @@ tokio = { version = "1.53.1", features = ["full"] }
 directories = "6.0.0"
 toml = "1.1.4"
 thiserror = "2.0.19"
-base64 = "0.23.0"
 regex = "1.13.1"
 log = "0.4.33"
-tauri-plugin-dialog = "2.7.2"
+# Pinned exactly: its API changes between minor versions. See term/emulator.rs.
+alacritty_terminal = "=0.26.0"
 
 # Only for the pseudo-terminal a locally installed NetHack needs; see local.rs.
 [target.'cfg(unix)'.dependencies]

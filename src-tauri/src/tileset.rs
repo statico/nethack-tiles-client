@@ -32,8 +32,7 @@ pub struct TilesetManifest {
 }
 
 /// Where a tile lives inside the sheet, in pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TileRect {
     pub x: u32,
     pub y: u32,
@@ -68,7 +67,7 @@ pub enum TilesetError {
 #[derive(Debug, Clone)]
 pub struct Tileset {
     manifest: TilesetManifest,
-    png: Vec<u8>,
+    image: image::RgbaImage,
     rows: u32,
 }
 
@@ -104,7 +103,7 @@ impl Tileset {
 
         Ok(Tileset {
             manifest,
-            png,
+            image: decoded.into_rgba8(),
             rows,
         })
     }
@@ -134,11 +133,9 @@ impl Tileset {
         })
     }
 
-    /// The sheet as a `data:` URL the webview can use as an image source.
-    pub fn data_url(&self) -> String {
-        use base64::Engine as _;
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&self.png);
-        format!("data:image/png;base64,{b64}")
+    /// The decoded sheet, ready to upload as a texture.
+    pub fn image(&self) -> &image::RgbaImage {
+        &self.image
     }
 }
 
@@ -272,15 +269,11 @@ mod tests {
     }
 
     #[test]
-    fn data_url_is_a_base64_png() {
+    fn the_sheet_is_held_as_decoded_pixels() {
         let ts = loaded();
-        let url = ts.data_url();
-        assert!(
-            url.starts_with("data:image/png;base64,"),
-            "got {}",
-            &url[..url.len().min(40)]
-        );
-        assert!(url.len() > "data:image/png;base64,".len());
+        let image = ts.image();
+        assert_eq!(image.width(), 40 * 16);
+        assert_eq!(image.get_pixel(0, 0).0, [1, 2, 3, 255]);
     }
 
     #[test]

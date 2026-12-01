@@ -36,8 +36,7 @@ pub enum NetHackVersion {
 }
 
 /// The decoded per-glyph flags the overlay can act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GlyphFlags {
     /// The glyph is the hero (5.0 only; always false on 3.6).
     pub hero: bool,
