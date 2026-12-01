@@ -27,6 +27,17 @@ describe("releaseNotes", () => {
     expect(notes).toContain("- Fix the statue tile");
   });
 
+  test("leaves out the default merge message", () => {
+    // Git writes it, and it names a branch, not a change. A merge whose
+    // author wrote a real subject stays.
+    const notes = releaseNotes(
+      ["Merge branch 'worktree-agent-a44d' into rune-ui", "Merge the list redesign"],
+      { tag: "v0.1.3", previous: "v0.1.2", repo: REPO },
+    );
+    expect(notes).not.toContain("Merge branch");
+    expect(notes).toContain("- Merge the list redesign");
+  });
+
   test("keeps only the first line of a commit message", () => {
     const notes = releaseNotes(["Fix the statue tile\n\nLong explanation."], {
       tag: "v0.1.3",

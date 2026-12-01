@@ -33,6 +33,9 @@ const DIST = join(ROOT, "dist");
 /** Version-bump commits. They say nothing about what changed. */
 const VERSION_BUMP = /^Release v?\d+\.\d+\.\d+$/;
 
+/** Git's own merge subject. It names a branch, not a change. */
+const DEFAULT_MERGE = /^Merge branch '/;
+
 /**
  * Walk older tags (newest first) until a range contains a real change.
  *
@@ -65,7 +68,7 @@ export function tagBeforeChanges(tagsNewestFirst, subjectsFrom) {
 export function releaseNotes(commits, { tag, previous, repo }) {
   const changes = commits
     .map((c) => c.split("\n")[0].trim())
-    .filter((c) => c && !VERSION_BUMP.test(c));
+    .filter((c) => c && !VERSION_BUMP.test(c) && !DEFAULT_MERGE.test(c));
 
   const lines = ["## Changes", ""];
   lines.push(...(changes.length ? changes.map((c) => `- ${c}`) : ["- First release."]));
