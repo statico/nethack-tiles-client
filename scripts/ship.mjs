@@ -121,7 +121,7 @@ async function main() {
   // Picking up after a step failed: the tag exists and the builds are
   // attached, so only the notes, the publish and the tap are left.
   if (argv.includes("--finish")) {
-    const version = cargoVersion(readFileSync(join(ROOT, "src-tauri/Cargo.toml"), "utf8"));
+    const version = cargoVersion(readFileSync(join(ROOT, "Cargo.toml"), "utf8"));
     await finish(`v${version}`, previousTagBefore(`v${version}`));
     return;
   }
@@ -135,7 +135,7 @@ async function main() {
     return;
   }
 
-  const version = cargoVersion(readFileSync(join(ROOT, "src-tauri/Cargo.toml"), "utf8"));
+  const version = cargoVersion(readFileSync(join(ROOT, "Cargo.toml"), "utf8"));
   const tag = `v${version}`;
   const previous = previousTagBefore(tag);
 

@@ -191,8 +191,8 @@ describe("the files a release bumps", () => {
     // A config file gets no version from Cargo, so the packager names its
     // output from what Packager.toml says. A drift ships a mislabelled .dmg.
     const root = new URL("../", import.meta.url);
-    const cargo = cargoVersion(readFileSync(new URL("src-tauri/Cargo.toml", root), "utf8"));
-    const packager = readFileSync(new URL("src-tauri/Packager.toml", root), "utf8");
+    const cargo = cargoVersion(readFileSync(new URL("Cargo.toml", root), "utf8"));
+    const packager = readFileSync(new URL("Packager.toml", root), "utf8");
     expect(packager).toContain(`\nversion = "${cargo}"\n`);
   });
 });

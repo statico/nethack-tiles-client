@@ -1,7 +1,7 @@
 # Per-profile LLM state log
 
 > This design was written for the Tauri and React version of the app. The code
-> is now Rust, in `src-tauri/src/statelog/`. The file names below are from that
+> is now Rust, in `src/statelog/`. The file names below are from that
 > version.
 
 ## Goal

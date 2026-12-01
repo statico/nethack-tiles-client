@@ -62,7 +62,7 @@ import { cargoVersion, withTomlString } from "./version.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
-const CRATE = join(ROOT, "src-tauri");
+const CRATE = ROOT;
 
 /** The binary cargo builds and the packager puts in the .app. */
 const BINARY = "nethack-tiles-client";
@@ -85,7 +85,7 @@ const TEAM_ID = "TA59XVWN77";
 const NOTARY_ITEM = "nethack-tiles-notary";
 
 /** Where the lipo'd binary goes, and where the .app and the .dmg come out. */
-const UNIVERSAL = "src-tauri/target/universal-apple-darwin/release";
+const UNIVERSAL = "target/universal-apple-darwin/release";
 const BUNDLE = `${UNIVERSAL}/packages`;
 
 /**
@@ -93,7 +93,7 @@ const BUNDLE = `${UNIVERSAL}/packages`;
  * the original because the packager reads relative paths from the directory
  * of its config file.
  */
-const RELEASE_CONFIG = "src-tauri/.packager-release.toml";
+const RELEASE_CONFIG = ".packager-release.toml";
 
 const APP = "NetHack Tiles Client.app";
 
@@ -220,7 +220,7 @@ function main() {
     return;
   }
 
-  const version = cargoVersion(readFileSync(join(ROOT, "src-tauri/Cargo.toml"), "utf8"));
+  const version = cargoVersion(readFileSync(join(ROOT, "Cargo.toml"), "utf8"));
   const tag = `v${version}`;
 
   const credentials = resolveCredentials();

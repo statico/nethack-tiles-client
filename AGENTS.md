@@ -18,11 +18,10 @@ The app can also run a local NetHack in a pseudo-terminal.
 
 ## Stack
 
-- Rust only. The crate is in `src-tauri/`. The name is from an older Tauri
-  version of the app.
+- Rust only. The crate is at the repository root.
 - Window and controls: Rune (github.com/anomalyco/rune), a native Rust UI.
 - Terminal: `alacritty_terminal`, with a tile layer drawn over the text.
-- Packages: cargo-packager. The settings are in `src-tauri/Packager.toml`.
+- Packages: cargo-packager. The settings are in `Packager.toml`.
 - Release scripts: Node, in `scripts/`. pnpm installs only vitest for their
   tests.
 
@@ -30,28 +29,28 @@ The app can also run a local NetHack in a pseudo-terminal.
 
 | Path | Contents |
 |---|---|
-| `src-tauri/src/ui/` | The Rune window. `terminal_view.rs` draws the terminal and the tile layer. `model.rs` holds the view logic without Rune. |
-| `src-tauri/src/controller.rs` | The interface between the UI and the backend. |
-| `src-tauri/src/term/` | The terminal: stream decoding, the emulator, keys, and the size. |
-| `src-tauri/src/overlay/` | Which cells show a tile, and the draw operations for them. |
-| `src-tauri/src/statelog/` | The LLM state log. `snapshot.rs` makes the text. `mod.rs` writes only known filenames. |
-| `src-tauri/src/session.rs` | The transport interface. SSH and local play share it. |
-| `src-tauri/src/ssh.rs` | The SSH transport. |
-| `src-tauri/src/local.rs` | Local play in a pseudo-terminal. Unix only. |
-| `src-tauri/src/demux.rs` | Splits `vt_tiledata` escape codes out of the terminal stream. |
-| `src-tauri/src/glyph.rs` | Decodes tile numbers and glyph flags. |
-| `src-tauri/src/tileset.rs` | Tile sheet geometry and manifests. |
-| `src-tauri/src/autologin.rs` | The dgamelaunch login state machine. |
-| `src-tauri/src/profiles.rs` | Profile storage. Passwords go to the keychain. |
-| `src-tauri/examples/` | Developer tools. `tiles2png` builds a tile sheet. `appicon` draws the icon. `capture` records server bytes. |
-| `src-tauri/Packager.toml` | The cargo-packager settings. |
+| `src/ui/` | The Rune window. `terminal_view.rs` draws the terminal and the tile layer. `model.rs` holds the view logic without Rune. |
+| `src/controller.rs` | The interface between the UI and the backend. |
+| `src/term/` | The terminal: stream decoding, the emulator, keys, and the size. |
+| `src/overlay/` | Which cells show a tile, and the draw operations for them. |
+| `src/statelog/` | The LLM state log. `snapshot.rs` makes the text. `mod.rs` writes only known filenames. |
+| `src/session.rs` | The transport interface. SSH and local play share it. |
+| `src/ssh.rs` | The SSH transport. |
+| `src/local.rs` | Local play in a pseudo-terminal. Unix only. |
+| `src/demux.rs` | Splits `vt_tiledata` escape codes out of the terminal stream. |
+| `src/glyph.rs` | Decodes tile numbers and glyph flags. |
+| `src/tileset.rs` | Tile sheet geometry and manifests. |
+| `src/autologin.rs` | The dgamelaunch login state machine. |
+| `src/profiles.rs` | Profile storage. Passwords go to the keychain. |
+| `examples/` | Developer tools. `tiles2png` builds a tile sheet. `appicon` draws the icon. `capture` records server bytes. |
+| `Packager.toml` | The cargo-packager settings. |
 | `scripts/` | Release scripts. Tests live beside each file. |
 
-Tests for the Rust code live in each file, and in `src-tauri/tests/`.
+Tests for the Rust code live in each file, and in `tests/`.
 
 ## Commands
 
-The `pnpm run` commands call cargo. You can also run cargo in `src-tauri/`.
+The `pnpm run` commands call cargo. You can also run cargo directly.
 
 ```sh
 pnpm install          # vitest, for the release script tests
@@ -67,7 +66,7 @@ pnpm run check        # cargo check
 pnpm run lint         # clippy, warnings are errors
 ```
 
-The packages go to `src-tauri/target/release/packages`. `app:build` needs
+The packages go to `target/release/packages`. `app:build` needs
 cargo-packager: `cargo install cargo-packager --locked --version 0.11.8`.
 
 `rust-toolchain.toml` pins Rust 1.99.1. Rune follows new Rust versions
@@ -115,7 +114,7 @@ decode them only for 5.0.
 sends raw CP437: `0xCD` for a horizontal wall, `0xFA` for floor. Those are not
 valid UTF-8. A terminal emulator drops such bytes, so the cell stays empty. The
 map then vanishes when tiles are off, and every terrain cell reads back as a
-space. `decode_stream` in `src-tauri/src/term/decode.rs` decodes UTF-8 where
+space. `decode_stream` in `src/term/decode.rs` decodes UTF-8 where
 the bytes are valid UTF-8 and CP437 everywhere else, so both kinds of server
 work. It decodes each chunk on its own and holds nothing back: the demuxer
 gives a glyph's character as an item of its own, so a held byte would strand a
@@ -174,7 +173,7 @@ pnpm run ship -- --dry-run # show the changes, write nothing
 ```
 
 It bumps the version in the four files that record it (`package.json`,
-`src-tauri/Cargo.toml`, `src-tauri/Packager.toml`, `src-tauri/Cargo.lock`),
+`Cargo.toml`, `Packager.toml`, `Cargo.lock`),
 commits, tags, pushes, waits for the workflow to build macOS, Windows and Linux
 with cargo-packager, writes the release notes from the commit subjects,
 publishes, and waits for the Homebrew tap.

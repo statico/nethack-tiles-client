@@ -79,8 +79,6 @@ jobs:
         with:
           toolchain: 1.99.1
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
       # cargo-packager 0.11.8 saves the AppRun it downloads as 0764, so the
       # copy in the AppDir is 0744. appimagetool builds since November 2026
@@ -99,11 +97,9 @@ jobs:
         run: cargo install cargo-packager --locked --version ${{ env.PACKAGER_VERSION }}
 
       - name: Build
-        working-directory: src-tauri
         run: cargo build --release --bin nethack-tiles-client
 
       - name: Package
-        working-directory: src-tauri
         run: cargo packager --config Packager.toml --formats ${{ matrix.formats }}
 
       - name: Upload
@@ -113,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(src-tauri/target/release/packages/*.{deb,AppImage,msi,exe})
+          files=(target/release/packages/*.{deb,AppImage,msi,exe})
           if [ ${#files[@]} -eq 0 ]; then
             echo "the packager made nothing to upload" >&2
             exit 1
@@ -141,8 +137,6 @@ jobs:
           toolchain: 1.99.1
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked --version ${{ env.PACKAGER_VERSION }}

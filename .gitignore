@@ -26,7 +26,10 @@ node_modules
 *.sw?
 
 # Rust build output
-src-tauri/target
+/target
+
+# The release copy of Packager.toml; release-macos.mjs deletes it on exit.
+/.packager-release.toml
 
 # Playwright MCP scratch output
 .playwright-mcp

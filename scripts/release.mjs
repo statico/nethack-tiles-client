@@ -44,7 +44,7 @@ function main() {
   const anyBranch = argv.includes("--any-branch");
   const bump = argv.find((a) => !a.startsWith("--")) ?? "patch";
 
-  const current = cargoVersion(readFileSync(join(ROOT, "src-tauri/Cargo.toml"), "utf8"));
+  const current = cargoVersion(readFileSync(join(ROOT, "Cargo.toml"), "utf8"));
   const version = nextVersion(current, bump);
   const tag = `v${version}`;
 
@@ -59,10 +59,10 @@ function main() {
     // pnpm-lock.yaml is not here on purpose: it records dependencies, not
     // this package's own version, so a bump leaves it untouched.
     ["package.json", (t) => withJsonVersion(t, version)],
-    ["src-tauri/Cargo.toml", (t) => withCargoVersion(t, version)],
+    ["Cargo.toml", (t) => withCargoVersion(t, version)],
     // The packager names every .dmg, .msi and .deb from this one.
-    ["src-tauri/Packager.toml", (t) => withTomlString(t, null, "version", version)],
-    ["src-tauri/Cargo.lock", (t) => withLockVersion(t, CRATE, version)],
+    ["Packager.toml", (t) => withTomlString(t, null, "version", version)],
+    ["Cargo.lock", (t) => withLockVersion(t, CRATE, version)],
   ];
 
   console.log(`${current} -> ${version}`);

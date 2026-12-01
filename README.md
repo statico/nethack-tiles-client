@@ -19,8 +19,7 @@ It will also run a NetHack installed on this machine, in a pseudo-terminal —
 see [Playing locally](#playing-locally).
 
 The app is all Rust. The window is native and uses
-[Rune](https://github.com/anomalyco/rune); there is no web view. The crate is in
-`src-tauri/`, a name left from an earlier Tauri version of the app.
+[Rune](https://github.com/anomalyco/rune); there is no web view.
 
 ## Installing
 
@@ -99,7 +98,7 @@ in a pseudo-terminal, because NetHack's tty interface needs a real one: it asks
 for the window size with `TIOCGWINSZ`, puts the line discipline in raw mode,
 and will not start without a controlling terminal. Everything above the
 transport — the demultiplexer, the overlay, the display controls — is the same
-either way (`src-tauri/src/session.rs`).
+either way (`src/session.rs`).
 
 On a first run the app looks for one and offers it as a third profile, after
 the two public servers. The search covers `PATH` plus the usual install
@@ -131,14 +130,13 @@ Local play is Unix-only for now; Windows needs a ConPTY implementation.
 ## Running
 
 ```sh
-cd src-tauri
 cargo run                                      # run the app
 cargo build --release                          # the release binary
 cargo packager --config Packager.toml          # .app/.dmg, .msi/.exe or .deb/.AppImage
 ```
 
-`pnpm run app` and `pnpm run app:build` do the same from the repository root.
-The packages go to `src-tauri/target/release/packages`. Packaging needs
+`pnpm run app` and `pnpm run app:build` do the same.
+The packages go to `target/release/packages`. Packaging needs
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
 
 ```sh
@@ -170,7 +168,7 @@ pnpm run check         # cargo check
 pnpm run lint          # clippy, warnings treated as errors
 ```
 
-The cargo commands also work directly in `src-tauri/`: `cargo test`,
+The cargo commands also work directly: `cargo test`,
 `cargo clippy --all-targets -- -D warnings`.
 
 `clippy` is Rust's linter: `cargo check` asks whether the code compiles,
@@ -308,7 +306,7 @@ emitting the start-glyph code, so the target cell is wherever the cursor sits
 once all preceding bytes are processed. The demuxer emits an *ordered* stream
 of text and events. The player feeds the text to the terminal emulator, then
 reads the cursor at the exact point where the emulator has caught up. See
-`src-tauri/src/overlay/player.rs`.
+`src/overlay/player.rs`.
 
 **The window code is a window id, not a window type.** `print_vt_code2(2, window)`
 passes a slot index into tty's `wins[]`, not `NHW_MAP`. Tile placement therefore
@@ -316,7 +314,7 @@ keys off `GlyphStart` itself, which NetHack only ever emits for the map.
 
 **The flag bits moved in 5.0.** NetHack 5.0 inserted `MG_HERO` at bit 0, shifting
 everything above it: `0x08` is `MG_PET` on 3.6 but `MG_DETECT` on 5.0. Flags are
-decoded per version in `src-tauri/src/glyph.rs`, which is the single source of
+decoded per version in `src/glyph.rs`, which is the single source of
 truth — the overlay gets decoded booleans, never raw bits.
 
 **A tile has to go when something writes over its cell — and comparing
@@ -328,7 +326,7 @@ runs (`prints` on `StreamItem::Text`), which is enough for the player to know
 exactly which cells each write landed on: a printing run of *n* characters
 occupies the *n* cells ending at the cursor once the terminal has processed it.
 Any of those cells that is not a glyph's own character is retired
-(`src-tauri/src/overlay/player.rs`, `src-tauri/src/overlay/grid.rs`). The recorded character is
+(`src/overlay/player.rs`, `src/overlay/grid.rs`). The recorded character is
 kept as a backstop for anything that moves content around behind our back, such
 as a scroll or a resize.
 
@@ -390,7 +388,7 @@ the matching NetHack tag and run:
 
 ```sh
 pnpm run tiles --id vanilla-3.6.7-16 --name "Vanilla 16x16 (NetHack 3.6.7)" \
-  --version v36 --columns 40 --out-dir src-tauri/tiles \
+  --version v36 --columns 40 --out-dir tiles \
   monsters.txt objects.txt other.txt
 ```
 
@@ -435,7 +433,7 @@ outside the sheet. That pairing is what identifies an ordering mismatch: if the
 hero is `ch="@"` at tile 93 and the sheet's 93 is a rock mole, the sheet is
 built for the wrong NetHack version. `NHTILES_RAW` dumps the raw server bytes
 for offline replay. To record what a server sends while keys are pressed, use
-`cargo run --example capture` (see `src-tauri/examples/capture.rs`).
+`cargo run --example capture` (see `examples/capture.rs`).
 
 ## Display
 
@@ -450,7 +448,7 @@ lost.
 **PT Mono** is built into the app, so it is the one font that is certain to be
 there — the rest are whatever the OS provides. It is
 [ParaType's](https://www.paratype.com/), under the SIL Open Font License; the
-licence travels with it in `src-tauri/fonts/`.
+licence travels with it in `fonts/`.
 
 "Whole-pixel tiles" draws each tile at 1×, 2× or 3× its native 16px art,
 centred in the cell, instead of stretching it. It needs a cell at least 16px in
@@ -461,7 +459,7 @@ neighbouring column.
 ## The Option key
 
 On macOS, Option is NetHack's meta key: Option+`l` is `M-l`, loot. Two things
-get in the way, so the chord is intercepted in `src-tauri/src/term/keys.rs`
+get in the way, so the chord is intercepted in `src/term/keys.rs`
 and the byte written directly:
 
 - Option composes characters by default, so Option+`l` reaches the server as
@@ -525,7 +523,7 @@ the keychain entries.
 ## Layout
 
 ```
-src-tauri/src/
+src/
   main.rs                starts the window
   ui/                    the Rune window: screens, profile form, terminal view
   controller.rs          the interface between the UI and the backend
@@ -541,9 +539,9 @@ src-tauri/src/
   ssh.rs                 russh transport
   local.rs               local NetHack in a pseudo-terminal
   autologin.rs           dgamelaunch login state machine
-src-tauri/examples/      tiles2png, appicon, capture
-src-tauri/fonts/         PT Mono and its licence
-src-tauri/Packager.toml  cargo-packager settings
+examples/                tiles2png, appicon, capture
+fonts/                   PT Mono and its licence
+Packager.toml            cargo-packager settings
 scripts/
   version.mjs            rewrites the version in each file that carries it
   release.mjs            bump, commit, tag
@@ -564,11 +562,11 @@ port, so the icon is drawn from the same art the game is.
 pnpm run icon    # regenerates app-icon.png
 ```
 
-The files in `src-tauri/icons/` (the PNG sizes, `icon.icns` and `icon.ico`) are
+The files in `icons/` (the PNG sizes, `icon.icns` and `icon.ico`) are
 made from `app-icon.png` with an icon tool. `pnpm run icon` does not remake
 them.
 
-It is generated rather than drawn (`src-tauri/src/icon.rs`) so it can be
+It is generated rather than drawn (`src/icon.rs`) so it can be
 rebuilt when the tileset changes, and so what it is made of is written down.
 Two things the code is careful about:
 

@@ -50,12 +50,8 @@ jobs:
           toolchain: 1.99.1
           components: clippy
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
       - name: Clippy
-        working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
-        working-directory: src-tauri
         run: cargo test

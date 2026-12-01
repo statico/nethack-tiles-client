@@ -11,7 +11,7 @@
 //! NHTILES_TEST_HOST=nethack.alt.org \
 //! NHTILES_TEST_USER=someaccount \
 //! NHTILES_TEST_PASS=secret \
-//!   cargo test --manifest-path src-tauri/Cargo.toml --test live_login -- --ignored --nocapture
+//!   cargo test --test live_login -- --ignored --nocapture
 //! ```
 
 use std::time::Duration;
