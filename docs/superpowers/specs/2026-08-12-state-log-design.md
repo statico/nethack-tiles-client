@@ -1,5 +1,9 @@
 # Per-profile LLM state log
 
+> This design was written for the Tauri and React version of the app. The code
+> is now Rust, in `src-tauri/src/statelog/`. The file names below are from that
+> version.
+
 ## Goal
 
 When a profile enables it, the tiles client writes a small directory of plain-text snapshots an LLM can read: live screen and messages, live current-level layout, and last-seen inventory and dungeon overview. The play UI does not change. Extraction is best-effort from the tty/`vt_tiledata` stream.

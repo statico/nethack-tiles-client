@@ -1,7 +1,7 @@
 //! Writes the LLM state-log directory.
 //!
 //! `snapshot` decides the text. This module only creates, replaces, and
-//! deletes a fixed set of names so a bad IPC payload cannot write elsewhere.
+//! deletes a fixed set of names so a bad payload cannot write elsewhere.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,7 +40,7 @@ pub enum StateLogError {
     },
 }
 
-/// Payload from the frontend: one directory and the files to replace.
+/// Payload from the UI: one directory and the files to replace.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateLogWrite {

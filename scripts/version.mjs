@@ -78,8 +78,8 @@ export function withCargoVersion(text, version) {
 /**
  * Reads the version of the `[package]` table in a Cargo manifest.
  *
- * Cargo.toml is the one file that outlives the Tauri and pnpm files, so the
- * release scripts read the current version from it.
+ * The release scripts read the current version from Cargo.toml, because the
+ * app is the crate.
  *
  * @param {string} text
  * @returns {string}

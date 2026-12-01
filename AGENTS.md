@@ -18,18 +18,23 @@ The app can also run a local NetHack in a pseudo-terminal.
 
 ## Stack
 
-- Tauri 2. The window uses the operating system webview.
-- Frontend: React and TypeScript in `src/`.
-- Backend: Rust in `src-tauri/src/`.
-- Terminal: xterm.js with a canvas over it for the tiles.
+- Rust only. The crate is in `src-tauri/`. The name is from an older Tauri
+  version of the app.
+- Window and controls: Rune (github.com/anomalyco/rune), a native Rust UI.
+- Terminal: `alacritty_terminal`, with a tile layer drawn over the text.
+- Packages: cargo-packager. The settings are in `src-tauri/Packager.toml`.
+- Release scripts: Node, in `scripts/`. pnpm installs only vitest for their
+  tests.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `src/lib/` | Pure frontend logic. Tests live beside each file. |
-| `src/lib/stateLog.ts` | LLM state-log snapshots from the terminal. |
-| `src/components/` | React components. `GameTerminal.tsx` owns the terminal and the tile canvas. |
+| `src-tauri/src/ui/` | The Rune window. `terminal_view.rs` draws the terminal and the tile layer. `model.rs` holds the view logic without Rune. |
+| `src-tauri/src/controller.rs` | The interface between the UI and the backend. |
+| `src-tauri/src/term/` | The terminal: stream decoding, the emulator, keys, and the size. |
+| `src-tauri/src/overlay/` | Which cells show a tile, and the draw operations for them. |
+| `src-tauri/src/statelog/` | The LLM state log. `snapshot.rs` makes the text. `mod.rs` writes only known filenames. |
 | `src-tauri/src/session.rs` | The transport interface. SSH and local play share it. |
 | `src-tauri/src/ssh.rs` | The SSH transport. |
 | `src-tauri/src/local.rs` | Local play in a pseudo-terminal. Unix only. |
@@ -38,29 +43,35 @@ The app can also run a local NetHack in a pseudo-terminal.
 | `src-tauri/src/tileset.rs` | Tile sheet geometry and manifests. |
 | `src-tauri/src/autologin.rs` | The dgamelaunch login state machine. |
 | `src-tauri/src/profiles.rs` | Profile storage. Passwords go to the keychain. |
-| `src-tauri/src/statelog.rs` | Writes the state-log directory. Only known filenames. |
-| `src-tauri/examples/` | Developer tools. `tiles2png` builds a tile sheet. `appicon` draws the icon. |
+| `src-tauri/examples/` | Developer tools. `tiles2png` builds a tile sheet. `appicon` draws the icon. `capture` records server bytes. |
+| `src-tauri/Packager.toml` | The cargo-packager settings. |
 | `scripts/` | Release scripts. Tests live beside each file. |
+
+Tests for the Rust code live in each file, and in `src-tauri/tests/`.
 
 ## Commands
 
+The `pnpm run` commands call cargo. You can also run cargo in `src-tauri/`.
+
 ```sh
-pnpm install
-pnpm run app          # run the app with hot reload
-pnpm run app:build    # build a packaged app
-pnpm run dev          # frontend only, in a browser
+pnpm install          # vitest, for the release script tests
+pnpm run app          # run the app (cargo run)
+pnpm run app:build    # build the release binary, then the packages
 ```
 
 ```sh
 pnpm run test:all     # both test suites
-pnpm test             # frontend tests (vitest)
-pnpm run test:backend # backend tests (cargo)
-pnpm run check        # tsc --noEmit, then cargo check
+pnpm test             # release script tests (vitest)
+pnpm run test:backend # app tests (cargo test)
+pnpm run check        # cargo check
 pnpm run lint         # clippy, warnings are errors
 ```
 
-`pnpm run dev` starts the frontend without Tauri. The Tauri commands do not
-exist there. Use it for style work only.
+The packages go to `src-tauri/target/release/packages`. `app:build` needs
+cargo-packager: `cargo install cargo-packager --locked --version 0.11.8`.
+
+`rust-toolchain.toml` pins Rust 1.99.1. Rune follows new Rust versions
+closely, and a different compiler can fail to build it.
 
 ## How to work
 
@@ -100,15 +111,15 @@ no tile for these two flags. If it draws them, a new level is black from edge to
 edge. 3.6 has neither flag, and those bit positions mean other things there, so
 decode them only for 5.0.
 
-**The app decodes the stream, not xterm.js.** `IBMgraphics` sends raw CP437:
-`0xCD` for a horizontal wall, `0xFA` for floor. Those are not valid UTF-8, and
-xterm.js drops such bytes without a trace, so the cell stays empty. The map then
-vanishes when tiles are off, and every terrain cell reads back as a space.
-`decodeStream` in `src/lib/decode.ts` decodes UTF-8 where the bytes are valid
-UTF-8 and CP437 everywhere else, so both kinds of server work. It decodes each
-chunk on its own and holds nothing back: the demuxer gives a glyph's character
-as an item of its own, so a held byte would strand a wall until the next one
-came.
+**The app decodes the stream, not the terminal emulator.** `IBMgraphics`
+sends raw CP437: `0xCD` for a horizontal wall, `0xFA` for floor. Those are not
+valid UTF-8. A terminal emulator drops such bytes, so the cell stays empty. The
+map then vanishes when tiles are off, and every terrain cell reads back as a
+space. `decode_stream` in `src-tauri/src/term/decode.rs` decodes UTF-8 where
+the bytes are valid UTF-8 and CP437 everywhere else, so both kinds of server
+work. It decodes each chunk on its own and holds nothing back: the demuxer
+gives a glyph's character as an item of its own, so a held byte would strand a
+wall until the next one came.
 
 **Do not suppress a tile because its cell is blank.** It is tempting, because
 NetHack draws `S_stone` as a space. But `S_stone` is one glyph doing two jobs:
@@ -145,7 +156,8 @@ which is how most bad releases are found. To add a new package, wait, take the
 version before it, or name it in `minimumReleaseAgeExclude`.
 
 **A package cannot run install scripts unless `allowBuilds` names it.** Today
-that list holds only `esbuild`, which unpacks the binary Vite builds with.
+that list holds only `esbuild`. Its script unpacks a binary that Vite needs,
+and vitest runs on Vite.
 
 **Clippy treats warnings as errors.** An import that only a Unix build uses
 must go inside the `#[cfg(unix)]` module. A module-level import breaks the
@@ -161,9 +173,10 @@ pnpm run ship -- minor     # 0.1.2 -> 0.2.0
 pnpm run ship -- --dry-run # show the changes, write nothing
 ```
 
-It bumps the version in the four files that record it, commits, tags, pushes,
-waits for the workflow to build Windows and Linux, builds and notarises macOS
-on this machine, writes the release notes from the commit subjects, publishes,
+It bumps the version in the four files that record it (`package.json`,
+`src-tauri/Cargo.toml`, `src-tauri/Packager.toml`, `src-tauri/Cargo.lock`),
+commits, tags, pushes, waits for the workflow to build Windows and Linux with
+cargo-packager, builds and notarises macOS on this machine, writes the release notes from the commit subjects, publishes,
 and waits for the Homebrew tap.
 
 Run it on a Mac. The Developer ID key stays in that keychain. The key never

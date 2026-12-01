@@ -23,7 +23,7 @@
 //! CSI sequence -- including ones that also start with a `1` parameter, such
 //! as the very common SGR `ESC [ 1 ; 31 m` -- must pass through untouched.
 //!
-//! The demuxer emits an *ordered* stream so the frontend can replay text and
+//! The demuxer emits an *ordered* stream so the overlay player can replay text and
 //! events in exactly the order NetHack produced them. That ordering is what
 //! makes tile placement work: `tty_print_glyph` moves the cursor with
 //! `tty_curs` *before* emitting `AVTC_GLYPH_START`, so whoever holds the
@@ -63,7 +63,7 @@ pub enum StreamItem {
         /// are escape sequences or control codes.
         ///
         /// Printing and non-printing bytes are never mixed in one item, which
-        /// is what lets the frontend tell *which cells a write landed on*: the
+        /// is what lets the player tell *which cells a write landed on*: the
         /// characters occupy the `bytes.len()` cells ending at the cursor once
         /// the item has been processed. Any cell written by something other
         /// than a map glyph can no longer be showing a tile, and that is how
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn printable_text_is_split_from_the_escape_sequences_around_it() {
-        // The frontend works out which cells a write landed on by counting the
+        // The overlay player works out which cells a write landed on by counting the
         // characters in a printing item back from the cursor, so a run must
         // never mix escape bytes in with the characters.
         assert_eq!(

@@ -4,10 +4,12 @@
 //! appicon --out ../app-icon.png [--size 1024]
 //! ```
 //!
-//! Feed the result to `npm run tauri icon` to produce the per-platform sizes,
-//! `.icns` and `.ico`. Kept as a tool rather than a checked-in drawing so the
-//! icon can be regenerated when the tileset changes, and so what it is made of
-//! is written down.
+//! The per-platform files in `icons/` (the PNG sizes, `.icns` and `.ico`) are
+//! made from the result with an icon tool; this tool does not make them.
+//!
+//! Kept as a tool rather than a checked-in drawing so the icon can be
+//! regenerated when the tileset changes, and so what it is made of is written
+//! down.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

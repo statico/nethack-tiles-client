@@ -11,7 +11,7 @@ minimumReleaseAge: 1440
 
 # Which dependencies may run install scripts. pnpm blocks them by default,
 # because an install script is what turns a bad package into a running one.
-# esbuild is here because its script unpacks the platform binary that Vite
-# builds with, and Vite cannot start without it.
+# esbuild is here because its script unpacks a platform binary that Vite
+# needs, and vitest runs on Vite.
 allowBuilds:
   esbuild: true

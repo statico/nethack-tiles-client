@@ -18,8 +18,9 @@ ttyrecs are unaffected.
 It will also run a NetHack installed on this machine, in a pseudo-terminal —
 see [Playing locally](#playing-locally).
 
-Tauri 2 (OS webview, no bundled browser) + React/TypeScript frontend, Rust
-backend.
+The app is all Rust. The window is native and uses
+[Rune](https://github.com/anomalyco/rune); there is no web view. The crate is in
+`src-tauri/`, a name left from an earlier Tauri version of the app.
 
 ## Installing
 
@@ -51,7 +52,8 @@ To build it yourself, see [Running](#running).
 
 ## Requirements
 
-- Rust (stable) and Node 18+
+- To build: Rust 1.99.1 (`rust-toolchain.toml` selects it). Node and pnpm are
+  only for the release scripts and their tests.
 - A game account on the server you want to play on
 - Two lines in your `.nethackrc` **on the server** (edit it through the
   dgamelaunch menu or the server's web editor):
@@ -129,16 +131,24 @@ Local play is Unix-only for now; Windows needs a ConPTY implementation.
 ## Running
 
 ```sh
-pnpm install
-pnpm run app          # run with hot reload
-pnpm run app:build    # packaged app, in src-tauri/target/release/bundle
+cd src-tauri
+cargo run                                      # run the app
+cargo build --release                          # the release binary
+cargo packager --config Packager.toml          # .app/.dmg, .msi/.exe or .deb/.AppImage
 ```
 
-`pnpm run app` is `tauri dev`: it starts Vite and the Rust backend together and
-opens the window. `pnpm run dev` starts only the frontend, in a browser, where
-none of the Tauri commands exist -- useful for styling, useless for playing.
+`pnpm run app` and `pnpm run app:build` do the same from the repository root.
+The packages go to `src-tauri/target/release/packages`. Packaging needs
+[cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
 
-The package manager is pnpm, and `pnpm-workspace.yaml` sets
+```sh
+cargo install cargo-packager --locked --version 0.11.8
+```
+
+The Linux build needs `libxkbcommon-dev` and `libwayland-dev`.
+
+The only Node packages are vitest and what it needs, for the release script
+tests. The package manager is pnpm, and `pnpm-workspace.yaml` sets
 `minimumReleaseAge: 1440`. A version published less than a day ago will not be
 installed. Most of the npm attacks that have mattered were packages that looked
 fine for a few hours and were pulled once somebody read them; waiting a day
@@ -148,17 +158,20 @@ previous version, or list the package under `minimumReleaseAgeExclude` if it
 genuinely cannot wait.
 
 Install scripts are blocked unless a package is named in `allowBuilds`, which
-today is only `esbuild`.
+today is only `esbuild` (vitest runs on Vite, which needs it).
 
 ## Tests
 
 ```sh
 pnpm run test:all      # both suites
-pnpm test              # frontend (vitest)
-pnpm run test:backend  # backend (cargo)
-pnpm run check         # tsc --noEmit, then cargo check
+pnpm test              # release scripts (vitest)
+pnpm run test:backend  # the app (cargo test)
+pnpm run check         # cargo check
 pnpm run lint          # clippy, warnings treated as errors
 ```
+
+The cargo commands also work directly in `src-tauri/`: `cargo test`,
+`cargo clippy --all-targets -- -D warnings`.
 
 `clippy` is Rust's linter: `cargo check` asks whether the code compiles,
 clippy asks whether it should have been written that way -- redundant
@@ -167,7 +180,8 @@ with rustup (`rustup component add clippy` if it is missing).
 
 The parts with real logic are pure and unit tested: the escape-code demuxer,
 glyph-flag decoding, tileset geometry, the profile store, the dgamelaunch login
-state machine, the tile grid, the stream player and the overlay painter. Where
+state machine, the stream decoder, the key map, the tile grid, the stream
+player, the overlay painter, the state-log snapshots and the UI model. Where
 a test needed to know what a server really sends, the fixture is a verbatim
 capture rather than an invention.
 
@@ -191,8 +205,8 @@ pnpm run ship -- --dry-run   # say what would happen, do nothing
 ```
 
 That is the whole release. In order it bumps the version in the four files that
-have to agree (`package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`),
-commits, tags, pushes, waits for `release.yml` to
+have to agree (`package.json`, `Cargo.toml`, `Packager.toml`, `Cargo.lock`),
+commits, tags, pushes, waits for `release.yml` to build with cargo-packager and
 attach the Windows `.msi` and the Linux `.deb`/`.AppImage`, builds and
 notarises macOS locally, writes the release notes from the commit subjects
 since the last tag, publishes, and waits for the Homebrew tap to catch up.
@@ -291,11 +305,10 @@ the spec:
 
 **Tile placement needs a terminal.** `tty_print_glyph` moves the cursor *before*
 emitting the start-glyph code, so the target cell is wherever the cursor sits
-once all preceding bytes are processed. Rather than reimplement a terminal
-emulator in the backend to track that, the backend emits an *ordered* stream of
-text and events, and the frontend asks xterm.js for the cursor inside a
-`write()` callback — the exact point at which the terminal has caught up. See
-`src/lib/streamPlayer.ts`.
+once all preceding bytes are processed. The demuxer emits an *ordered* stream
+of text and events. The player feeds the text to the terminal emulator, then
+reads the cursor at the exact point where the emulator has caught up. See
+`src-tauri/src/overlay/player.rs`.
 
 **The window code is a window id, not a window type.** `print_vt_code2(2, window)`
 passes a slot index into tty's `wins[]`, not `NHW_MAP`. Tile placement therefore
@@ -303,20 +316,19 @@ keys off `GlyphStart` itself, which NetHack only ever emits for the map.
 
 **The flag bits moved in 5.0.** NetHack 5.0 inserted `MG_HERO` at bit 0, shifting
 everything above it: `0x08` is `MG_PET` on 3.6 but `MG_DETECT` on 5.0. Flags are
-decoded per profile version in `src-tauri/src/glyph.rs`, which is the single
-source of truth — the backend sends the frontend decoded booleans, never raw
-bits.
+decoded per version in `src-tauri/src/glyph.rs`, which is the single source of
+truth — the overlay gets decoded booleans, never raw bits.
 
 **A tile has to go when something writes over its cell — and comparing
 characters cannot tell you that.** An unlit map cell is drawn as a space, and
 so is the gap between two words of a menu drawn on top of it, so a tile
 anchored to its character survives being covered and gets painted over the
-menu. The backend therefore splits the stream into printing and non-printing
-runs (`prints` on `StreamItem::Text`), which is enough for the frontend to know
+menu. The demuxer therefore splits the stream into printing and non-printing
+runs (`prints` on `StreamItem::Text`), which is enough for the player to know
 exactly which cells each write landed on: a printing run of *n* characters
 occupies the *n* cells ending at the cursor once the terminal has processed it.
 Any of those cells that is not a glyph's own character is retired
-(`src/lib/streamPlayer.ts`, `src/lib/tileGrid.ts`). The recorded character is
+(`src-tauri/src/overlay/player.rs`, `src-tauri/src/overlay/grid.rs`). The recorded character is
 kept as a backstop for anything that moves content around behind our back, such
 as a scroll or a resize.
 
@@ -347,8 +359,8 @@ a slot — which also keeps the message and status windows, created *before* the
 map and sharing the screen with it, from blanking the tiles on every message.
 
 **The terminal's cursor is drawn back on top of a tile that covers it.** The
-overlay canvas sits over the terminal, so xterm's cursor block is behind the
-tile and invisible — and during travel or a `;` look, that cursor is the thing
+tile layer sits over the terminal text, so the cursor block is behind the tile
+and invisible — and during travel or a `;` look, that cursor is the thing
 the player is aiming. An outline is used rather than a filled block, since the
 tile underneath is what is being aimed at.
 
@@ -414,7 +426,7 @@ session; anything else in the folder is left alone.
 Two environment variables turn on diagnostics for a session, no rebuild needed:
 
 ```sh
-NHTILES_LOG=/tmp/tiles.log NHTILES_RAW=/tmp/tiles.raw pnpm run tauri dev
+NHTILES_LOG=/tmp/tiles.log NHTILES_RAW=/tmp/tiles.raw pnpm run app
 ```
 
 `NHTILES_LOG` records every glyph next to the character NetHack drew for it
@@ -422,7 +434,8 @@ NHTILES_LOG=/tmp/tiles.log NHTILES_RAW=/tmp/tiles.raw pnpm run tauri dev
 outside the sheet. That pairing is what identifies an ordering mismatch: if the
 hero is `ch="@"` at tile 93 and the sheet's 93 is a rock mole, the sheet is
 built for the wrong NetHack version. `NHTILES_RAW` dumps the raw server bytes
-for offline replay.
+for offline replay. To record what a server sends while keys are pressed, use
+`cargo run --example capture` (see `src-tauri/examples/capture.rs`).
 
 ## Display
 
@@ -434,12 +447,10 @@ while the game is running, and writes the result to the server's profile. The
 terminal is re-measured in place rather than rebuilt, so nothing on screen is
 lost.
 
-**PT Mono** is bundled with the app, so it is the one font in the picker that
-is certain to be there — the rest are whatever the OS provides. It is
+**PT Mono** is built into the app, so it is the one font that is certain to be
+there — the rest are whatever the OS provides. It is
 [ParaType's](https://www.paratype.com/), under the SIL Open Font License; the
-licence travels with it in `src/fonts/`. The terminal re-measures its cell once
-a font has finished loading, because a cell measured against the fallback face
-is the wrong width, and a tile drawn into it would be too.
+licence travels with it in `src-tauri/fonts/`.
 
 "Whole-pixel tiles" draws each tile at 1×, 2× or 3× its native 16px art,
 centred in the cell, instead of stretching it. It needs a cell at least 16px in
@@ -450,12 +461,12 @@ neighbouring column.
 ## The Option key
 
 On macOS, Option is NetHack's meta key: Option+`l` is `M-l`, loot. Two things
-get in the way, so the chord is intercepted in `src/lib/keys.ts` and the byte
-written directly:
+get in the way, so the chord is intercepted in `src-tauri/src/term/keys.rs`
+and the byte written directly:
 
 - Option composes characters by default, so Option+`l` reaches the server as
   `¬`.
-- xterm.js's own `macOptionIsMeta` sends `ESC` then the key. NetHack reads that
+- The usual "Option is Meta" terminal setting sends `ESC` then the key. NetHack reads that
   as a meta command only when the player has `OPTIONS=altmeta` in their
   `.nethackrc` *on the server*, which this client cannot set for them. Without
   it, `ESC l` cancels and then walks east.
@@ -463,9 +474,8 @@ written directly:
 What NetHack actually wants is the ASCII code with the eighth bit set —
 `M(c)` is `0x80 | c` in `cmd.c` — which `tty_nhgetch` reads unchanged with no
 server-side option involved. That is a byte no UTF-8 string can carry (encoding
-U+00EC would put two bytes on the wire), hence the separate `ssh_write_bytes`
-command. The *physical* key is what is read, not the character macOS composed
-from it.
+U+00EC would put two bytes on the wire), so keys become bytes, not text. The
+*physical* key is what is read, not the character macOS composed from it.
 
 ## Credentials
 
@@ -515,22 +525,25 @@ the keychain entries.
 ## Layout
 
 ```
-src/                     frontend
-  lib/protocol.ts        wire types shared with the backend
-  lib/streamPlayer.ts    replays the ordered stream into xterm.js
-  lib/tileGrid.ts        which cells show a tile, and when it goes stale
-  lib/overlay.ts         canvas painter
-  components/            terminal, profile form, tile ornament
 src-tauri/src/
+  main.rs                starts the window
+  ui/                    the Rune window: screens, profile form, terminal view
+  controller.rs          the interface between the UI and the backend
+  term/                  stream decoding, terminal emulator, keys, size
+  overlay/               stream player, tile grid, overlay painter
+  statelog/              LLM state-log snapshots and writes
   demux.rs               vt_tiledata state machine
   glyph.rs               version-aware MG_* decoding
   tileset.rs             sheet geometry and validation
   tilesrc.rs             NetHack tile-source parser and sheet composer
   profiles.rs            TOML profiles + keychain
+  session.rs             the transport interface
   ssh.rs                 russh transport
+  local.rs               local NetHack in a pseudo-terminal
   autologin.rs           dgamelaunch login state machine
-  app.rs                 Tauri commands and events
-  bin/tiles2png.rs       tile sheet generator
+src-tauri/examples/      tiles2png, appicon, capture
+src-tauri/fonts/         PT Mono and its licence
+src-tauri/Packager.toml  cargo-packager settings
 scripts/
   version.mjs            rewrites the version in each file that carries it
   release.mjs            bump, commit, tag
@@ -548,8 +561,12 @@ the app already ships -- the vanilla 16x16 tiles began life in NetHack's Amiga
 port, so the icon is drawn from the same art the game is.
 
 ```sh
-pnpm run icon    # regenerates app-icon.png, then all the platform sizes
+pnpm run icon    # regenerates app-icon.png
 ```
+
+The files in `src-tauri/icons/` (the PNG sizes, `icon.icns` and `icon.ico`) are
+made from `app-icon.png` with an icon tool. `pnpm run icon` does not remake
+them.
 
 It is generated rather than drawn (`src-tauri/src/icon.rs`) so it can be
 rebuilt when the tileset changes, and so what it is made of is written down.

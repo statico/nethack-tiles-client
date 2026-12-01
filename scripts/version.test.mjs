@@ -36,7 +36,7 @@ describe("nextVersion", () => {
   });
 
   test("a prerelease suffix is refused rather than silently dropped", () => {
-    // Tauri and Cargo both accept them, but the tap cask and the tag naming
+    // Cargo accepts them, but the tap cask and the tag naming
     // here assume plain X.Y.Z. Fail loudly instead of shipping a broken cask.
     expect(() => nextVersion("0.1.0", "1.0.0-beta.1")).toThrow(/beta/);
   });
@@ -51,11 +51,11 @@ describe("withJsonVersion", () => {
   test("leaves dependency versions alone", () => {
     const before =
       JSON.stringify(
-        { version: "0.1.0", dependencies: { react: "0.1.0" } },
+        { version: "0.1.0", dependencies: { vitest: "0.1.0" } },
         null,
         2,
       ) + "\n";
-    expect(JSON.parse(withJsonVersion(before, "9.9.9")).dependencies.react).toBe(
+    expect(JSON.parse(withJsonVersion(before, "9.9.9")).dependencies.vitest).toBe(
       "0.1.0",
     );
   });
@@ -73,7 +73,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["full"] }
 image = "0.25.10"
 
 [target.'cfg(unix)'.dependencies]
@@ -87,7 +87,7 @@ libc = "0.2"
   test("leaves dependency versions alone", () => {
     const after = withCargoVersion(manifest, "0.2.0");
     expect(after).toContain('image = "0.25.10"');
-    expect(after).toContain('tauri = { version = "2", features = [] }');
+    expect(after).toContain('tokio = { version = "1", features = ["full"] }');
     expect(after).toContain('libc = "0.2"');
   });
 
