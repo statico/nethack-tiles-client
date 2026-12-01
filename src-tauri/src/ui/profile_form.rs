@@ -9,7 +9,7 @@ use crate::glyph::NetHackVersion;
 use crate::profiles::{Profile, Transport};
 use crate::ui::app::{State, background, button, Look};
 use crate::ui::model::{FormText, SETUP_CHECK_DEBOUNCE_S, SetupCheck, set_version, version_label, version_mismatch};
-use crate::ui::theme::{self, BLOOD, BLOOD_INK, CELL, MOSS, PARCHMENT, PARCHMENT_DIM, c};
+use crate::ui::theme::{self, BLOOD, BLOOD_INK, CELL, EDGE, MOSS, PANEL, PARCHMENT, PARCHMENT_DIM, c};
 
 const SSH_LABEL: &str = "A public server, over SSH";
 const LOCAL_LABEL: &str = "NetHack installed on this computer";
@@ -102,8 +102,9 @@ pub fn poll_check(s: &mut State, now: f64) {
     });
 }
 
+/// Labels are quieter than what is typed into the field under them.
 fn label(t: &str) -> El {
-    text(t).font(theme::small()).color(c(PARCHMENT))
+    text(t).font(theme::small()).color(c(PARCHMENT_DIM))
 }
 
 fn hint(t: &str) -> El {
@@ -112,7 +113,7 @@ fn hint(t: &str) -> El {
 
 /// A label over a control, the form's one field layout.
 fn field(name: &str, control: El) -> El {
-    col().gap(CELL).w_full().child(label(name)).child(control)
+    col().gap(CELL / 2.0).w_full().child(label(name)).child(control)
 }
 
 fn input(
@@ -124,7 +125,7 @@ fn input(
     TextInput::new(edit)
         .label(key)
         .width(None)
-        .height(4.0 * CELL)
+        .height(theme::FIELD_H)
         .text_style(theme::body().lh(20.0))
         .invalid(invalid)
         .on_edit(move |s: &mut State| access(s))
@@ -142,14 +143,27 @@ fn select(s: &State, key: &'static str, options: &[&str], current: &str) -> Sele
         .on_close(|s: &mut State| s.form.open = None)
 }
 
-fn group(title: &str, children: Vec<El>) -> El {
-    col().gap(2.0 * CELL).w_full().child(text(title).font(theme::section()).color(c(PARCHMENT))).children(children)
+/// Builds a select at [`theme::FIELD_H`], the height of the text fields and
+/// buttons beside it. The kit draws a field select 28 points tall and has
+/// no setting for it, so the height is set on the trigger that `build`
+/// gives back. The menu anchors to the trigger as laid out, so it still
+/// opens flush under the taller box. Build every select through this.
+fn build_select(sel: Select, k: &Kit, layer: &mut Vec<El>) -> El {
+    sel.build(k, layer).h(theme::FIELD_H)
 }
 
-/// A rule between groups: the form is long, and the rule shows where one
-/// part ends without a box around each.
-fn rule() -> El {
-    el().w_full().h(1.0).fill(c(theme::EDGE))
+/// One part of the form in a panel. The form is long, and a box shows at a
+/// glance which fields belong together; the deep fields sink into it.
+fn group(title: &str, children: Vec<El>) -> El {
+    col()
+        .gap(2.0 * CELL)
+        .w_full()
+        .padding(2.0 * CELL)
+        .fill(c(PANEL))
+        .border(1.0, c(EDGE))
+        .radius(theme::RADIUS)
+        .child(text(title).font(theme::section()).color(c(PARCHMENT)))
+        .children(children)
 }
 
 /// Two or three fields side by side; `narrow` ones keep a fixed width.
@@ -164,17 +178,18 @@ fn version_select(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let labels = VERSIONS.map(version_label);
     field(
         "NetHack version",
-        select(s, "NetHack version", &labels, version_label(s.form.draft.version))
-            .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
-                if let Some(version) = VERSIONS.into_iter().find(|x| version_label(*x) == v) {
-                    set_version(&mut s.form.draft, version, &s.manifests);
-                }
-                s.form.open = None;
-            })
-            .build(k, layer)
-            // The kit's select is 28 points tall; the grid and the text
-            // fields beside it want 32.
-            .h(4.0 * CELL),
+        build_select(
+            select(s, "NetHack version", &labels, version_label(s.form.draft.version)).on_choose(
+                |s: &mut State, v: &str, _: &mut Tx| {
+                    if let Some(version) = VERSIONS.into_iter().find(|x| version_label(*x) == v) {
+                        set_version(&mut s.form.draft, version, &s.manifests);
+                    }
+                    s.form.open = None;
+                },
+            ),
+            k,
+            layer,
+        ),
     )
 }
 
@@ -202,16 +217,16 @@ fn connection(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let bad = |name| f.invalid.contains(&name);
     let transport = field(
         "Where the game runs",
-        select(s, "Where the game runs", &[SSH_LABEL, LOCAL_LABEL], if f.is_local() { LOCAL_LABEL } else { SSH_LABEL })
-            .on_choose(|s: &mut State, v: &str, tx: &mut Tx| {
-                s.form.draft.transport = if v == LOCAL_LABEL { Transport::Local } else { Transport::Ssh };
-                s.form.open = None;
-                request_check(s, tx);
-            })
-            .build(k, layer)
-            // The kit's select is 28 points tall; the grid and the text
-            // fields beside it want 32.
-            .h(4.0 * CELL),
+        build_select(
+            select(s, "Where the game runs", &[SSH_LABEL, LOCAL_LABEL], if f.is_local() { LOCAL_LABEL } else { SSH_LABEL })
+                .on_choose(|s: &mut State, v: &str, tx: &mut Tx| {
+                    s.form.draft.transport = if v == LOCAL_LABEL { Transport::Local } else { Transport::Ssh };
+                    s.form.open = None;
+                    request_check(s, tx);
+                }),
+            k,
+            layer,
+        ),
     );
     let name = field(
         "Name",
@@ -280,17 +295,16 @@ fn display(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let current = s.manifests.iter().find(|m| m.id == f.draft.tileset_id).map_or("", |m| m.name.as_str());
     let tileset = field(
         "Tileset",
-        select(s, "Tileset", &names, current)
-            .on_choose(|s: &mut State, v: &str, _: &mut Tx| {
+        build_select(
+            select(s, "Tileset", &names, current).on_choose(|s: &mut State, v: &str, _: &mut Tx| {
                 if let Some(m) = s.manifests.iter().find(|m| m.name == v) {
                     s.form.draft.tileset_id = m.id.clone();
                 }
                 s.form.open = None;
-            })
-            .build(k, layer)
-            // The kit's select is 28 points tall; the grid and the text
-            // fields beside it want 32.
-            .h(4.0 * CELL),
+            }),
+            k,
+            layer,
+        ),
     );
     let font = field("Font", input(&f.font, "Font", false, |s| &mut s.form.font).build(k));
     let size = field("Size", input(&f.size, "Size", bad("font_size"), |s| &mut s.form.size).build(k));
@@ -313,11 +327,12 @@ fn state_log(s: &State, k: &Kit) -> El {
     let shown = el()
         .grow(1.0)
         .min_w(0.0)
-        .h(4.0 * CELL)
+        .h(theme::FIELD_H)
         .px(CELL)
         .center_y()
         .radius(theme::RADIUS)
-        .border(1.0, c(theme::EDGE))
+        .fill(c(theme::DEEP))
+        .border(1.0, c(EDGE))
         .child(if dir.is_empty() {
             text("Not set").font(theme::body().lh(20.0)).color(c(PARCHMENT_DIM))
         } else {
@@ -347,9 +362,7 @@ fn state_log(s: &State, k: &Kit) -> El {
 fn actions(s: &State) -> El {
     let mut bar = row().w_full().gap(CELL).items_center().pt(CELL);
     if !s.form.is_new {
-        bar = bar.child(button("Delete profile", Look::Danger, "delete")
-            // Flush with the column's left edge, like the text above it.
-            .px(0.0).on_press_tx(crate::ui::app::delete_profile));
+        bar = bar.child(button("Delete profile", Look::Danger, "delete").on_press_tx(crate::ui::app::delete_profile));
     }
     bar.child(el().grow(1.0))
         .child(button("Cancel", Look::Secondary, "cancel").on_press(|s: &mut State| s.screen = crate::ui::app::Screen::List))
@@ -365,11 +378,8 @@ pub fn view(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .child(text(title).font(theme::title()).color(c(PARCHMENT)))
         .child(connection(s, k, layer))
-        .child(rule())
         .child(account(s, k))
-        .child(rule())
         .child(display(s, k, layer))
-        .child(rule())
         .child(state_log(s, k))
         .children(invalid)
         .child(actions(s))

@@ -9,10 +9,12 @@ use rune_kit::{Kit, PaletteSeed};
 
 /// PT Mono, bundled. It ships with macOS but not with Windows or Linux, and
 /// the app must look the same on each. ParaType publish it under the OFL; the
-/// licence is `fonts/PTMono-OFL.txt`. Only the regular weight is bundled,
-/// and Rune does not make a false bold, so hierarchy comes from size and
-/// colour. Every style asks for weight 400 to say so.
-pub const FONTS: &[&[u8]] = &[include_bytes!("../../fonts/PTMono-Regular.ttf")];
+/// licence is `fonts/PTMono-OFL.txt`. Rune does not make a false bold, so the
+/// real Bold is bundled too. Google Fonts has only the Regular, so the Bold
+/// comes from ParaType's `PTMonoOFL.zip` (as `PTM75F.ttf`), by way of the
+/// Fedora package's checked copy of that archive.
+pub const FONTS: &[&[u8]] =
+    &[include_bytes!("../../fonts/PTMono-Regular.ttf"), include_bytes!("../../fonts/PTMono-Bold.ttf")];
 pub const FAMILIES: (&str, &str) = ("PT Mono", "PT Mono");
 
 /// The window and the terminal.
@@ -45,6 +47,21 @@ pub const CELL: f32 = 8.0;
 pub const RADIUS: f32 = 2.0;
 /// Tiles in the chrome are drawn at this whole-number scale of 16 px.
 pub const TILE_SCALE: u32 = 2;
+/// The height of a text field, a select and a button: four grid cells.
+pub const FIELD_H: f32 = 4.0 * CELL;
+
+/// The band at the top of the window that the macOS traffic lights sit in.
+/// The window has a full-size, transparent titlebar, so without this band
+/// the content runs under the buttons. 28 points is AppKit's own titlebar
+/// height. Use [`titlebar_inset`], not this, so other platforms get none.
+pub const TITLEBAR_INSET: f32 = 28.0;
+
+/// [`TITLEBAR_INSET`] when the window draws its buttons over the content,
+/// else 0: on Windows and Linux, and in full screen on macOS. Headless snaps
+/// count as macOS, so they show the band.
+pub fn titlebar_inset<S>(cx: &rune::Cx<S>) -> f32 {
+    if cx.titlebar_inset() > 0.0 { TITLEBAR_INSET } else { 0.0 }
+}
 
 /// An sRGB `0xrrggbb` as Rune's linear colour.
 pub fn c(rgb: u32) -> Color {
@@ -52,11 +69,18 @@ pub fn c(rgb: u32) -> Color {
     Color { r: ch(16), g: ch(8), b: ch(0), a: 1.0 }
 }
 
+/// Weight 700 picks the bundled PT Mono Bold.
+pub const BOLD: f32 = 700.0;
+
 pub fn title() -> TextStyle {
-    TextStyle::new(22.0, 400.0).lh(32.0)
+    TextStyle::new(22.0, BOLD).lh(32.0)
 }
 pub fn section() -> TextStyle {
-    TextStyle::new(15.0, 400.0).lh(24.0)
+    TextStyle::new(15.0, BOLD).lh(24.0)
+}
+/// A server's name, a button's label: body size in bold.
+pub fn strong() -> TextStyle {
+    TextStyle::new(14.0, BOLD).lh(20.0)
 }
 pub fn body() -> TextStyle {
     TextStyle::new(14.0, 400.0).lh(24.0)
@@ -76,7 +100,9 @@ pub fn kit() -> Kit {
     let mut k = Kit::from_palette(PaletteSeed { bg: c(DEEP), fg: c(PARCHMENT), accent: c(GOLD) });
     let p = &mut k.c;
     p.page = c(DEEP);
-    p.bg_base = c(PANEL);
+    // Fields sink into the form's panels: deep on panel, like the terminal
+    // they set up.
+    p.bg_base = c(DEEP);
     p.bg_deep = c(DEEP);
     p.surface_base = c(PANEL);
     p.surface_weak = c(PANEL);
@@ -126,8 +152,8 @@ pub fn kit() -> Kit {
     // Fields are 32 points tall, four grid cells, so a field lines up with
     // a button beside it.
     k.metrics.field = Some(rune_kit::FieldMetrics {
-        height: 4.0 * CELL,
-        large_height: 4.0 * CELL,
+        height: FIELD_H,
+        large_height: FIELD_H,
         padding_x: CELL,
         radius: RADIUS,
         focus_width: 1.0,
@@ -140,6 +166,15 @@ pub fn kit() -> Kit {
     for v in [&mut e.raised, &mut e.floating, &mut e.overlay, &mut e.button_neutral, &mut e.button_contrast, &mut e.elements, &mut e.md] {
         v.retain(|s| s.blur == 0.0 && s.x == 0.0 && s.y == 0.0);
     }
+    // Fields draw the edge colour as a real border, not the kit's light ring.
+    k.elevation = std::mem::take(&mut k.elevation).with_input(vec![rune::Shadow {
+        x: 0.0,
+        y: 0.0,
+        blur: 0.0,
+        spread: 1.0,
+        color: c(EDGE),
+        inset: false,
+    }]);
     k
 }
 
@@ -167,6 +202,11 @@ mod tests {
             for bg in [DEEP, PANEL] {
                 assert!(contrast(fg, bg) >= 4.5, "{fg:06x} on {bg:06x}: {:.2}", contrast(fg, bg));
             }
+        }
+        // Hovered and selected rows lift. Red text never sits on them: the
+        // Danger button keeps its panel fill on hover.
+        for fg in [PARCHMENT, PARCHMENT_DIM, GOLD] {
+            assert!(contrast(fg, PANEL_LIFT) >= 4.5, "{fg:06x} on the lift: {:.2}", contrast(fg, PANEL_LIFT));
         }
         // The primary button: deep text on gold.
         assert!(contrast(DEEP, GOLD) >= 4.5);
