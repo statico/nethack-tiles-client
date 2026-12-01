@@ -5,3 +5,5 @@ pub mod model;
 pub mod profile_form;
 pub mod theme;
 pub mod tile_icon;
+pub mod terminal_view;
+pub mod tile_layer;

@@ -6,7 +6,9 @@
 
 use crate::controller::Status;
 use crate::glyph::NetHackVersion;
+use crate::overlay::paint::PaintReport;
 use crate::profiles::{Profile, Transport};
+use crate::term::size::{TermSize, same_size};
 use crate::tileset::TilesetManifest;
 
 /// How long to wait for tile codes before the play screen suggests the
@@ -177,6 +179,11 @@ impl Timer {
         self.0 = None;
     }
 
+    /// The deadline, for the wake that must come at it.
+    pub fn deadline(&self) -> Option<f64> {
+        self.0
+    }
+
     pub fn is_armed(&self) -> bool {
         self.0.is_some()
     }
@@ -191,6 +198,185 @@ impl Timer {
             _ => false,
         }
     }
+}
+
+/// How long the window size must hold still before the game hears of it.
+/// Each resize is a SIGWINCH, and a burst of them can make the server drop
+/// the session.
+pub const RESIZE_SETTLE_S: f64 = 0.2;
+
+/// How long the screen must hold still before the state log is written. The
+/// files are for a reader that looks now and then, not for each frame.
+pub const STATE_LOG_DEBOUNCE_S: f64 = 0.15;
+
+/// Half a cursor blink: xterm.js's period.
+pub const CURSOR_BLINK_S: f64 = 0.53;
+
+/// A value that waits until no newer value comes for a time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Debounce<T> {
+    timer: Timer,
+    pending: Option<T>,
+}
+
+impl<T> Default for Debounce<T> {
+    fn default() -> Self {
+        Debounce { timer: Timer::default(), pending: None }
+    }
+}
+
+impl<T> Debounce<T> {
+    /// Replaces the pending value and starts the wait again.
+    pub fn push(&mut self, now: f64, delay: f64, value: T) {
+        self.pending = Some(value);
+        self.timer.arm(now, delay);
+    }
+
+    /// The pending value, once the wait is over.
+    pub fn take_due(&mut self, now: f64) -> Option<T> {
+        if self.timer.fire(now) { self.pending.take() } else { None }
+    }
+
+    /// The pending value now, for the end of a session.
+    pub fn deadline(&self) -> Option<f64> {
+        self.timer.deadline()
+    }
+
+    pub fn flush(&mut self) -> Option<T> {
+        self.timer.cancel();
+        self.pending.take()
+    }
+}
+
+/// The size the game is told, once the layout settles.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResizeSettle {
+    debounce: Debounce<TermSize>,
+    sent: Option<TermSize>,
+}
+
+impl ResizeSettle {
+    /// The session starts at `size`, so the same size is no news later.
+    pub fn started_at(size: TermSize) -> Self {
+        ResizeSettle { debounce: Debounce::default(), sent: Some(size) }
+    }
+
+    pub fn push(&mut self, now: f64, size: TermSize) {
+        self.debounce.push(now, RESIZE_SETTLE_S, size);
+    }
+
+    /// The size to send now, if the layout settled on a new one.
+    pub fn deadline(&self) -> Option<f64> {
+        self.debounce.deadline()
+    }
+
+    pub fn due(&mut self, now: f64) -> Option<TermSize> {
+        let size = self.debounce.take_due(now)?;
+        if same_size(self.sent, size) {
+            return None;
+        }
+        self.sent = Some(size);
+        Some(size)
+    }
+}
+
+/// The cursor blink. Activity shows the cursor again, as in xterm.js, so it
+/// is never hidden at the moment the player looks for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Blink {
+    start: f64,
+}
+
+impl Blink {
+    pub fn new(now: f64) -> Self {
+        Blink { start: now }
+    }
+
+    pub fn reset(&mut self, now: f64) {
+        self.start = now;
+    }
+
+    pub fn visible(&self, now: f64) -> bool {
+        (((now - self.start) / CURSOR_BLINK_S).floor() as i64) % 2 == 0
+    }
+
+    /// When the cursor next shows or hides.
+    pub fn next_change(&self, now: f64) -> f64 {
+        let phases = ((now - self.start) / CURSOR_BLINK_S).floor() + 1.0;
+        self.start + phases * CURSOR_BLINK_S
+    }
+}
+
+/// The terminal font size in points. The web app had the same floor: under
+/// 6 points nothing is legible.
+pub fn font_px(p: &Profile) -> f32 {
+    (p.font_size as f32 * p.scale).round().max(6.0)
+}
+
+/// The terminal grid in points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellMetrics {
+    pub font_size: f32,
+    pub width: f32,
+    pub height: f32,
+    /// The letter spacing that makes the font's advance equal the cell
+    /// width, so text falls on the grid that the tiles use.
+    pub tracking: f32,
+}
+
+impl CellMetrics {
+    /// `advance` is the font's own advance at `font_size`. The cell edges
+    /// fall on whole device pixels at `scale`, so a tile edge is never
+    /// smeared across two pixels.
+    pub fn new(font_size: f32, advance: f32, line_height: f32, letter_spacing: f32, scale: f32) -> Self {
+        let device = |v: f32| ((v * scale).round() / scale).max(1.0 / scale);
+        let width = device(advance + letter_spacing.max(0.0));
+        let height = device(font_size * line_height.max(1.0));
+        CellMetrics { font_size, width, height, tracking: width - advance }
+    }
+}
+
+/// The font stacks the Display panel offers. Profiles hold CSS stacks, so
+/// these are CSS stacks too.
+pub const FONT_STACKS: [&str; 7] = [
+    "PT Mono, monospace",
+    "Menlo, DejaVu Sans Mono, Consolas, monospace",
+    "SF Mono, Menlo, monospace",
+    "Monaco, monospace",
+    "Courier New, monospace",
+    "Consolas, monospace",
+    "monospace",
+];
+
+/// The choices for the font select. A stack typed in the profile form is
+/// not in the list, and the select must still show it.
+pub fn font_choices(current: &str) -> Vec<String> {
+    let mut out: Vec<String> = FONT_STACKS.iter().map(|s| s.to_string()).collect();
+    if !FONT_STACKS.contains(&current) {
+        out.insert(0, current.to_string());
+    }
+    out
+}
+
+/// The first family of a stack, without quotes: the label in the select.
+pub fn font_label(stack: &str) -> String {
+    stack.split(',').next().unwrap_or("").trim().trim_matches(['"', '\'']).to_string()
+}
+
+/// A slider value as the panel shows it.
+pub fn fmt2(v: f32) -> String {
+    let r = (v * 100.0).round() / 100.0;
+    format!("{r}")
+}
+
+/// A handful of gaps could be a tile that is truly absent. A map made of
+/// them means the wrong sheet.
+pub fn sheet_mismatch(report: &PaintReport, sheet: &TilesetManifest) -> Option<SheetMismatch> {
+    (report.missing > report.drawn && report.missing > 8).then(|| SheetMismatch {
+        asked: report.max_index.max(0) as u32,
+        sheet_name: sheet.name.clone(),
+        tile_count: sheet.tile_count,
+    })
 }
 
 /// The result of the local setup check, with what the form needs to drop a
@@ -272,6 +458,8 @@ pub struct Play {
     pub profile: Profile,
     pub tiles_enabled: bool,
     pub show_display: bool,
+    /// Whether the font menu in the display panel is open.
+    pub font_open: bool,
     /// Set when the grace period ends with no tile codes.
     pub tiledata_hint: bool,
     pub grace: Timer,
@@ -295,6 +483,7 @@ impl Play {
             profile,
             tiles_enabled: true,
             show_display: false,
+            font_open: false,
             tiledata_hint: false,
             grace,
             setup_problems: Vec::new(),
@@ -701,5 +890,104 @@ mod tests {
         assert!(!t.fire(1.4));
         assert!(t.fire(1.5));
         assert!(!t.fire(2.0));
+    }
+
+    #[test]
+    fn debounce_keeps_the_last_value_and_waits_for_quiet() {
+        let mut d = Debounce::default();
+        d.push(0.0, 0.2, 1);
+        d.push(0.1, 0.2, 2);
+        assert_eq!(d.take_due(0.25), None);
+        assert_eq!(d.take_due(0.31), Some(2));
+        assert_eq!(d.take_due(1.0), None);
+    }
+
+    #[test]
+    fn debounce_flush_gives_the_pending_value_at_once() {
+        let mut d = Debounce::default();
+        assert_eq!(d.flush(), None);
+        d.push(0.0, 10.0, "files");
+        assert_eq!(d.flush(), Some("files"));
+        assert_eq!(d.take_due(20.0), None);
+    }
+
+    #[test]
+    fn resize_goes_out_once_the_layout_settles_and_only_when_new() {
+        let size = |cols, rows| TermSize { cols, rows };
+        let mut r = ResizeSettle::default();
+        r.push(0.0, size(90, 30));
+        r.push(0.1, size(100, 30));
+        assert_eq!(r.due(0.2), None);
+        assert_eq!(r.due(0.31), Some(size(100, 30)));
+        // The same size again is no news to the game: no SIGWINCH.
+        r.push(1.0, size(100, 30));
+        assert_eq!(r.due(2.0), None);
+        r.push(3.0, size(80, 24));
+        assert_eq!(r.due(3.21), Some(size(80, 24)));
+    }
+
+    #[test]
+    fn cursor_blinks_and_activity_shows_it_again() {
+        let mut b = Blink::new(0.0);
+        assert!(b.visible(0.1));
+        assert!(!b.visible(CURSOR_BLINK_S + 0.01));
+        assert!(b.visible(2.0 * CURSOR_BLINK_S + 0.01));
+        b.reset(10.0 + CURSOR_BLINK_S * 0.5);
+        assert!(b.visible(10.0 + CURSOR_BLINK_S));
+        let next = b.next_change(10.0 + CURSOR_BLINK_S);
+        assert!((next - (10.0 + CURSOR_BLINK_S * 1.5)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn font_px_has_a_floor() {
+        let mut p = Profile::new("a", "A");
+        p.font_size = 16;
+        p.scale = 1.5;
+        assert_eq!(font_px(&p), 24.0);
+        p.font_size = 2;
+        assert_eq!(font_px(&p), 6.0);
+    }
+
+    #[test]
+    fn cells_land_on_device_pixels() {
+        // 9.6 points of advance and 0.5 of spacing at 2x: 20.2 device
+        // pixels, so 20, which is 10 points.
+        let m = CellMetrics::new(16.0, 9.6, 1.0, 0.5, 2.0);
+        assert_eq!(m.width, 10.0);
+        assert_eq!(m.height, 16.0);
+        assert!((m.tracking - 0.4).abs() < 1e-5);
+        // A line height under 1 and negative spacing are clamped.
+        let m = CellMetrics::new(16.0, 9.6, 0.5, -3.0, 1.0);
+        assert_eq!(m.width, 10.0);
+        assert_eq!(m.height, 16.0);
+    }
+
+    #[test]
+    fn font_choices_keep_the_profiles_own_font_first() {
+        let list = font_choices("Iosevka, monospace");
+        assert_eq!(list[0], "Iosevka, monospace");
+        assert_eq!(list.len(), FONT_STACKS.len() + 1);
+        assert_eq!(font_choices("Monaco, monospace").len(), FONT_STACKS.len());
+        assert_eq!(font_label("\"SF Mono\", Menlo"), "SF Mono");
+        assert_eq!(font_label("monospace"), "monospace");
+    }
+
+    #[test]
+    fn slider_values_show_two_decimals_at_most() {
+        assert_eq!(fmt2(1.0), "1");
+        assert_eq!(fmt2(1.25), "1.25");
+        assert_eq!(fmt2(1.1500001), "1.15");
+    }
+
+    #[test]
+    fn a_map_of_missing_tiles_means_the_wrong_sheet() {
+        let m = sheet("s36", NetHackVersion::V36);
+        let report = |drawn, missing| PaintReport { drawn, missing, max_index: 1500 };
+        assert_eq!(sheet_mismatch(&report(0, 8), &m), None);
+        assert_eq!(sheet_mismatch(&report(10, 10), &m), None);
+        assert_eq!(
+            sheet_mismatch(&report(3, 9), &m),
+            Some(SheetMismatch { asked: 1500, sheet_name: "Sheet s36".into(), tile_count: 1476 })
+        );
     }
 }

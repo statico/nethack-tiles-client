@@ -4,17 +4,21 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{App, AppHandle, AppSpec, Cursor, Cx, El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::Kit;
+use rune::{App, AppHandle, AppSpec, Chrome, Cursor, Cx, El, Ime, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::{Checkbox, Kit, Select, SelectAppearance, Slider};
 
 use crate::controller::{Controller, Status, UiEvent, bundled_tilesets};
-use crate::glyph::NetHackVersion;
+use crate::demux::StreamItem;
+use crate::glyph::{GlyphFlags, NetHackVersion};
 use crate::profiles::{Profile, Transport};
+use crate::term::size::TermSize;
 use crate::tileset::{Tileset, TilesetManifest};
 use crate::ui::model::{
-    Banner, Play, ServerVersionSeen, TILEDATA_GRACE_S, Tone, new_profile, password_to_save, pick_selected,
-    server_name, server_where, status_line, tiles, version_tag,
+    Banner, DISPLAY_SAVE_DEBOUNCE_S, Play, ServerVersionSeen, TILEDATA_GRACE_S, Tone, fmt2, font_choices,
+    font_label, new_profile, password_to_save, pick_selected, server_name, server_where, status_line, tiles,
+    version_tag,
 };
+use crate::ui::terminal_view::{self, TermView, measure_cell};
 use crate::ui::profile_form::{self, Form};
 use crate::ui::theme::{
     self, BLOOD, BLOOD_INK, CELL, DEEP, EDGE, GOLD, PANEL, PANEL_LIFT, PARCHMENT, PARCHMENT_DIM, STONE, TILE_SCALE, c,
@@ -58,6 +62,9 @@ pub struct State {
     pub form: Form,
     pub status: Option<Status>,
     pub play: Option<Play>,
+    /// The terminal of the game in progress. It lives beside `play`, not in
+    /// it, because it holds a thread and an image, which `Play` must not.
+    pub term: Option<TermView>,
     pub error: Option<String>,
 }
 
@@ -83,6 +90,7 @@ impl State {
             form: Form::new(Profile::new("", ""), true),
             status: None,
             play: None,
+            term: None,
             error,
         }
     }
@@ -129,18 +137,20 @@ fn with_controller<T: Send + 'static>(
 
 // ---- Events ------------------------------------------------------------
 
-fn on_event(s: &mut State, event: UiEvent, _tx: &mut Tx) {
+fn on_event(s: &mut State, event: UiEvent, tx: &mut Tx) {
     match event {
-        UiEvent::Stream(_items) => {
-            // D2: feed `_items` to the terminal emulator and the tile layer.
+        UiEvent::Stream(items) => {
+            feed_stream(s, items, tx.clock());
+            // The tile layer paints in `poll`, once per frame however many
+            // batches came.
+            tx.request_poll();
         }
         UiEvent::Status(status) => {
             if let Status::Error(e) = &status {
                 s.error = Some(e.clone());
             }
             if matches!(status, Status::Closed(_)) {
-                flush_display(s);
-                s.play = None;
+                end_session(s);
             }
             s.status = Some(status);
         }
@@ -157,7 +167,21 @@ fn on_event(s: &mut State, event: UiEvent, _tx: &mut Tx) {
     }
 }
 
-fn poll(s: &mut State, now: f64, _tx: &mut Tx) -> bool {
+/// Plays a batch from the server into the terminal, and sends back what
+/// the terminal answers.
+fn feed_stream(s: &mut State, items: Vec<(StreamItem, Option<GlyphFlags>)>, now: f64) {
+    let (Some(play), Some(term)) = (&s.play, &mut s.term) else { return };
+    // The banner names the version the server runs, which can differ from
+    // what the profile says. The flags mean what that version means.
+    let version = play.server_version.as_ref().and_then(|v| v.version).unwrap_or(play.profile.version);
+    let items: Vec<StreamItem> = items.into_iter().map(|(item, _)| item).collect();
+    let replies = term.feed(&items, version, now);
+    if let (false, Some(ctl)) = (replies.is_empty(), &s.controller) {
+        let _ = ctl.write(replies);
+    }
+}
+
+fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     if s.screen == Screen::Edit {
         profile_form::poll_check(s, now);
@@ -167,6 +191,35 @@ fn poll(s: &mut State, now: f64, _tx: &mut Tx) -> bool {
         if play.display_save.fire(now) {
             flush_display(s);
         }
+    }
+    changed |= poll_term(s, now, tx);
+    changed
+}
+
+/// The terminal's timed work: paint, resize, state log and cursor blink.
+fn poll_term(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let (Some(play), Some(term)) = (&mut s.play, &mut s.term) else { return false };
+    let mut changed = false;
+    if play.tiles_enabled {
+        let id = play.profile.tileset_id.as_str();
+        let sheet = s.sheets.get(id).map(|sheet| (id, sheet));
+        if let Some(m) = term.paint(sheet, play.profile.pixel_perfect) {
+            changed |= play.sheet_mismatch.as_ref() != Some(&m);
+            play.sheet_mismatch = Some(m);
+        }
+    }
+    if let Some(size) = term.resize.due(now) {
+        if let Some(ctl) = &s.controller {
+            let _ = ctl.resize(size.cols, size.rows);
+        }
+    }
+    term.write_log(now, false);
+    let on = term.blink.visible(now);
+    changed |= on != term.cursor_on;
+    term.cursor_on = on;
+    tx.wake_after(Duration::from_secs_f64((term.blink.next_change(now) - now).max(0.0)));
+    for due in [term.resize.deadline(), term.log_deadline()].into_iter().flatten() {
+        tx.wake_after(Duration::from_secs_f64((due - now).max(0.0)));
     }
     changed
 }
@@ -202,15 +255,28 @@ fn connect(s: &mut State, id: &str, tx: &mut Tx) {
             }
         });
     }
+    let size = TermSize { cols: START_COLS, rows: START_ROWS };
+    let metrics = measure_cell(&profile, tx.scale());
+    s.term = Some(TermView::new(&profile, metrics, tx.scale(), tx.clock(), size));
     s.play = Some(Play::new(profile, tx.clock()));
 }
 
 fn disconnect(s: &mut State) {
-    // A change made a moment before quitting is still worth keeping.
-    flush_display(s);
     if let Some(ctl) = &s.controller {
         let _ = ctl.disconnect();
     }
+    end_session(s);
+}
+
+/// Keeps what is still waiting to be saved or written, then leaves the
+/// play screen.
+fn end_session(s: &mut State) {
+    // A change made a moment before quitting is still worth keeping.
+    flush_display(s);
+    if let Some(term) = &mut s.term {
+        term.write_log(0.0, true);
+    }
+    s.term = None;
     s.play = None;
 }
 
@@ -222,7 +288,71 @@ fn flush_display(s: &mut State) {
     }
     play.display_save.cancel();
     let profile = play.profile.clone();
+    // The list keeps its own copy, and the next game starts from it.
+    if let Some(p) = s.profiles.iter_mut().find(|p| p.id == profile.id) {
+        *p = profile.clone();
+    }
     with_controller(s, move |c| c.save_profile(profile, None), |_, _, _| {});
+}
+
+/// The player changed a display setting. It shows at once and is saved
+/// once the player stops changing it.
+fn set_display(s: &mut State, now: f64, tx: &mut Tx, change: impl FnOnce(&mut Profile)) {
+    let Some(play) = &mut s.play else { return };
+    change(&mut play.profile);
+    play.unsaved_display = true;
+    play.display_save.arm(now, DISPLAY_SAVE_DEBOUNCE_S);
+    tx.wake_after(Duration::from_secs_f64(DISPLAY_SAVE_DEBOUNCE_S));
+    if let Some(term) = &mut s.term {
+        term.set_display(&play.profile, tx.scale(), now);
+    }
+}
+
+// ---- Keys --------------------------------------------------------------
+
+/// The key of the terminal element, for focus.
+const TERMINAL: &str = "terminal";
+
+/// Keys for the game. Only the terminal sees them, so a key typed into the
+/// display panel stays there.
+fn terminal_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(term) = &s.term else { return false };
+    let physical = tx.physical_key().map(|k| format!("{k:?}"));
+    let bytes = terminal_view::key_bytes(ev, physical.as_deref(), cfg!(target_os = "macos"), term.emu.app_cursor());
+    if bytes.is_empty() {
+        // An app chord, such as Cmd+Q on a Mac.
+        return false;
+    }
+    if let Some(ctl) = &s.controller {
+        let _ = ctl.write(bytes);
+    }
+    true
+}
+
+/// Ctrl+R redraws the game screen from anywhere on the play screen, as in
+/// the web app: after a resize the screen can be out of step.
+fn capture_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.term.is_none() {
+        return false;
+    }
+    let physical = tx.physical_key().map(|k| format!("{k:?}"));
+    if !terminal_view::is_redraw(ev, physical.as_deref(), cfg!(target_os = "macos")) {
+        return false;
+    }
+    if let Some(ctl) = &s.controller {
+        let _ = ctl.write(vec![0x12]);
+    }
+    tx.focus(TERMINAL, false);
+    true
+}
+
+/// What an input method composed, such as an accented letter.
+fn on_ime(s: &mut State, ime: &Ime, _tx: &mut Tx) -> bool {
+    let (Ime::Commit(text), Some(_)) = (ime, &s.term) else { return false };
+    if let Some(ctl) = &s.controller {
+        let _ = ctl.write(text.as_bytes().to_vec());
+    }
+    true
 }
 
 fn open_form(s: &mut State, profile: Profile, is_new: bool, tx: &mut Tx) {
@@ -508,9 +638,10 @@ fn page(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(column)
 }
 
-/// The play screen without the terminal: D2 puts the terminal in the deep
-/// area under the bar and the banners.
-fn play_screen(s: &State, play: &Play) -> El {
+/// The play screen: the bar, the banners, then the terminal with the
+/// display panel beside it. `inset` is the room the macOS window buttons
+/// take at the left of the bar.
+fn play_screen(s: &State, play: &Play, inset: f32, k: &Kit, layer: &mut Vec<El>) -> El {
     let toggle = tiles_toggle(play.tiles_enabled).on_press(|s: &mut State| {
         if let Some(p) = &mut s.play {
             p.tiles_enabled = !p.tiles_enabled;
@@ -522,13 +653,17 @@ fn play_screen(s: &State, play: &Play) -> El {
         .h(4.0 * CELL)
         .fill(c(PANEL))
         .border_sides([0.0, 0.0, 1.0, 0.0], c(EDGE))
-        .px(CELL)
+        // The bar shares its row with the window buttons, so it moves the
+        // window as a titlebar would.
+        .window_drag()
+        .pl(CELL + inset)
+        .pr(CELL)
         .gap(2.0 * CELL)
         .items_center()
         // At 1x the tile sits inside the 32-point bar with space around it.
         // At 2x it fills the bar and touches the window edge.
         .child(tile_icon(s.chrome(), tiles::OPEN_DOOR, 1))
-        .child(text(server_name(&play.profile)).font(theme::body()).color(c(PARCHMENT)))
+        .child(text(server_name(&play.profile)).font(theme::body()).color(c(PARCHMENT)).nowrap())
         .child(
             el().grow(1.0)
                 .min_w(0.0)
@@ -542,17 +677,172 @@ fn play_screen(s: &State, play: &Play) -> El {
                 }
             }))
             .child(small("Disconnect", "disconnect").on_press(disconnect)));
-    // D2: the terminal and its tile layer fill this area. It draws with
-    // `s.sheets[&play.profile.tileset_id]`, honours `play.tiles_enabled`,
-    // sets `play.sheet_mismatch` on an out-of-range tile, and shows the
-    // display controls when `play.show_display` is set.
-    let deep = el().key("terminal-area").w_full().grow(1.0).fill(c(DEEP));
+    let body = row()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(terminal_area(s, play))
+        .children(play.show_display.then(|| display_panel(play, k, layer)));
     col()
         .w_full()
         .h_full()
         .child(bar)
         .children(play.banners().iter().map(banner))
-        .child(deep)
+        .child(body)
+}
+
+/// The terminal, on deep, with a cell of space around it as in the web app.
+fn terminal_area(s: &State, play: &Play) -> El {
+    let mut area = el()
+        .key(TERMINAL)
+        .label("Game")
+        .focusable(true)
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .padding(CELL)
+        .fill(c(DEEP))
+        // Pixel art has square corners, and nothing may draw past the edge.
+        .clip_rounded(0.0)
+        .on_key(terminal_key)
+        .on_layout_tx(|s: &mut State, [_, _, w, h]: [f32; 4], tx: &mut Tx| {
+            let (Some(play), Some(term)) = (&s.play, &mut s.term) else { return };
+            term.set_area(w - 2.0 * CELL, h - 2.0 * CELL, tx.scale(), &play.profile, tx.clock());
+            if std::mem::take(&mut term.wants_focus) {
+                tx.focus(TERMINAL, false);
+            }
+            tx.request_poll();
+        });
+    if let Some(term) = &s.term {
+        let tiles = play.tiles_enabled && s.sheets.contains_key(&play.profile.tileset_id);
+        area = area.child(term.view(tiles));
+    }
+    area
+}
+
+/// The display controls. They change the open game at once and are saved
+/// with its profile.
+fn display_panel(play: &Play, k: &Kit, layer: &mut Vec<El>) -> El {
+    let p = &play.profile;
+    let width = 280.0 - 4.0 * CELL;
+    let choices = font_choices(&p.font_family);
+    let labels: Vec<String> = choices.iter().map(|f| font_label(f)).collect();
+    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let font = Select::new("Font", &label_refs)
+        .label("Font")
+        .appearance(SelectAppearance::Field)
+        .fill()
+        .current(Some(font_label(&p.font_family).as_str()))
+        .open(play.font_open)
+        .on_toggle(|s: &mut State| {
+            if let Some(p) = &mut s.play {
+                p.font_open = !p.font_open;
+            }
+        })
+        .on_close(|s: &mut State| {
+            if let Some(p) = &mut s.play {
+                p.font_open = false;
+            }
+        })
+        .on_choose(move |s: &mut State, v: &str, tx: &mut Tx| {
+            let Some(stack) = choices.iter().find(|f| font_label(f) == v).cloned() else { return };
+            if let Some(p) = &mut s.play {
+                p.font_open = false;
+            }
+            set_display(s, tx.clock(), tx, |p| p.font_family = stack);
+        })
+        .build(k, layer)
+        .h(4.0 * CELL);
+    let slider = |label: &str, value: f32, range: std::ops::RangeInclusive<f32>, step: f32, unit: &str,
+                  hint: Option<&str>, set: fn(&mut Profile, f32)| {
+        let shown = format!("{}{unit}", fmt2(value));
+        let head = row()
+            .w_full()
+            .justify_between()
+            .child(text(label).font(theme::hint()).color(c(PARCHMENT)))
+            .child(text(shown.clone()).font(theme::hint()).color(c(PARCHMENT_DIM)));
+        let control = Slider::new(label, value)
+            .range(range)
+            .step(step)
+            .label(label)
+            .hide_label()
+            .value_text(shown)
+            .width(width)
+            .on_change_tx(move |s: &mut State, v: f32, _done: bool, tx: &mut Tx| {
+                set_display(s, tx.clock(), tx, |p| set(p, v));
+            })
+            .build(k);
+        col().gap(CELL / 2.0).w_full().child(head).child(control).children(
+            hint.map(|h| text(h).font(theme::small()).color(c(PARCHMENT_DIM)).wrap()),
+        )
+    };
+    let size = slider("Font size", p.font_size as f32, 8.0..=48.0, 1.0, "px", None, |p, v| {
+        p.font_size = v.round() as u32
+    });
+    let cell_w = slider(
+        "Cell width",
+        p.letter_spacing,
+        0.0..=24.0,
+        0.5,
+        "",
+        Some("Extra pixels per column. Widen until tiles stop looking squashed."),
+        |p, v| p.letter_spacing = v,
+    );
+    let cell_h = slider(
+        "Cell height",
+        p.line_height,
+        1.0..=2.5,
+        0.05,
+        "×",
+        Some("Row height as a multiple of the font size."),
+        |p, v| p.line_height = v,
+    );
+    let whole = col()
+        .gap(CELL / 2.0)
+        .w_full()
+        .child(
+            Checkbox::new(p.pixel_perfect)
+                .label("Whole-pixel tiles")
+                .on_toggle_tx(|s: &mut State, tx: &mut Tx| {
+                    set_display(s, tx.clock(), tx, |p| p.pixel_perfect = !p.pixel_perfect);
+                })
+                .build(k),
+        )
+        .child(
+            text(
+                "Draws tiles at 1×, 2×, 3× their 16px art instead of stretching. Needs a cell at least \
+                 16px each way, so raise the size or the cell width first.",
+            )
+            .font(theme::small())
+            .color(c(PARCHMENT_DIM))
+            .wrap(),
+        );
+    let head = row()
+        .w_full()
+        .justify_between()
+        .items_center()
+        .child(text("Display").font(theme::section()).color(c(PARCHMENT)))
+        .child(button("×", Look::Quiet, "display-close").label("Close display settings").on_press(|s: &mut State| {
+            if let Some(p) = &mut s.play {
+                p.show_display = false;
+            }
+        }));
+    col()
+        .key("display-panel")
+        .w(280.0)
+        .h_full()
+        .fill(c(PANEL))
+        .border_sides([0.0, 0.0, 0.0, 1.0], c(EDGE))
+        .padding(2.0 * CELL)
+        .gap(2.0 * CELL)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(head)
+        .child(col().gap(CELL / 2.0).w_full().child(text("Font").font(theme::hint()).color(c(PARCHMENT))).child(font))
+        .child(size)
+        .child(cell_w)
+        .child(cell_h)
+        .child(whole)
+        .child(text("Saved with this server's profile.").font(theme::small()).color(c(PARCHMENT_DIM)).wrap())
 }
 
 /// The Tiles toggle: gold when the tiles show. Its label says the state
@@ -575,11 +865,11 @@ fn tiles_toggle(on: bool) -> El {
         .child(text("Tiles").font(theme::body().lh(20.0)).color(c(ink)))
 }
 
-fn view(s: &State, _cx: &mut Cx<State>) -> El {
+fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = theme::kit();
     let mut layer = Vec::new();
     let body = match &s.play {
-        Some(play) => play_screen(s, play),
+        Some(play) => play_screen(s, play, cx.titlebar_inset(), &k, &mut layer),
         None => page(s, &k, &mut layer),
     };
     rune_kit::root(el().w_full().h_full().fill(c(DEEP)).child(body), layer)
@@ -634,18 +924,50 @@ fn scene_local_form(s: &mut State) {
     s.screen = Screen::Edit;
 }
 
+/// The start of a real NetHack 5.0 game, recorded as `username` with
+/// `examples/capture.rs`. It is read from the source tree, so the release
+/// binary does not carry it.
+const GAME_CAPTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/local-5.0-start.raw");
+
+/// A game in progress, played from the recording through the same path as
+/// a live session.
 fn scene_play(s: &mut State) {
     scene_list(s);
-    let p = s.profiles[1].clone();
+    let mut p = s.profiles[1].clone();
+    p.letter_spacing = 4.0;
+    p.line_height = 1.2;
     s.status = Some(Status::Connected(p.host.clone()));
-    let mut play = Play::new(p, 0.0);
-    play.tiledata_hint = true;
-    play.server_version = Some(ServerVersionSeen {
-        text: "3.6.7".into(),
-        version: Some(NetHackVersion::V36),
-        warning: Some("The server runs NetHack 3.6.7, but this profile is set to 5.0.".into()),
-    });
-    s.play = Some(play);
+    s.term = Some(TermView::new(&p, measure_cell(&p, 2.0), 2.0, 0.0, TermSize { cols: START_COLS, rows: START_ROWS }));
+    s.play = Some(Play::new(p, 0.0));
+    let bytes = std::fs::read(GAME_CAPTURE).unwrap_or_default();
+    let items = crate::demux::Demuxer::new().feed(&bytes).into_iter().map(|i| (i, None)).collect();
+    feed_stream(s, items, 0.0);
+}
+
+fn scene_play_ascii(s: &mut State) {
+    scene_play(s);
+    if let Some(p) = &mut s.play {
+        p.tiles_enabled = false;
+    }
+}
+
+fn scene_play_display(s: &mut State) {
+    scene_play(s);
+    if let Some(p) = &mut s.play {
+        p.show_display = true;
+    }
+}
+
+fn scene_play_banners(s: &mut State) {
+    scene_play(s);
+    if let Some(play) = &mut s.play {
+        play.tiledata_hint = true;
+        play.server_version = Some(ServerVersionSeen {
+            text: "3.6.7".into(),
+            version: Some(NetHackVersion::V36),
+            warning: Some("The server runs NetHack 3.6.7, but this profile is set to 5.0.".into()),
+        });
+    }
 }
 
 /// Opens the window and runs until it closes.
@@ -662,6 +984,9 @@ pub fn run() {
             ("ssh-form", scene_ssh_form),
             ("local-form", scene_local_form),
             ("play", scene_play),
+            ("play-ascii", scene_play_ascii),
+            ("play-display", scene_play_display),
+            ("play-banners", scene_play_banners),
         ],
         ..AppSpec::new("NetHack Tiles Client", (1100.0, 760.0), || State::new(None), view)
     };
@@ -669,6 +994,11 @@ pub fn run() {
     let handle = app.handle();
     let for_init = handle.clone();
     app.init(move || State::new(Some(for_init)))
+        // The window buttons sit in the play bar, so they are centred in its
+        // 32 points instead of AppKit's own place a little higher.
+        .chrome(Chrome { traffic_lights: Some((12.0, 9.0)), ..Chrome::DEFAULT })
+        .on_key_capture(capture_key)
+        .on_ime(on_ime)
         .on_focus(on_focus)
         .on_ready(move |_| start_controller(handle.clone()))
         .run();
@@ -702,4 +1032,84 @@ fn start_controller(handle: AppHandle<State>) {
         // The runtime drives the sessions for as long as the app runs.
         runtime.block_on(std::future::pending::<()>());
     });
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::profiles::{MemorySecrets, ProfileStore};
+    use crate::ui::model::CellMetrics;
+    use std::sync::Mutex;
+    use std::time::Instant;
+
+    /// The screen text as the view draws it: each run at its column.
+    fn visible(term: &TermView) -> String {
+        let (cols, rows) = term.emu.size();
+        let mut out = String::new();
+        for r in 0..rows {
+            let mut line: Vec<char> = vec![' '; cols];
+            for run in term.runs(r) {
+                for (i, ch) in run.text.chars().enumerate() {
+                    line[run.col + i] = ch;
+                }
+            }
+            out.extend(line);
+            out.push('\n');
+        }
+        out
+    }
+
+    /// The whole path a game takes to the screen: a NetHack in a
+    /// pseudo-terminal, the controller, `UiEvent::Stream`, the emulator, the
+    /// view's runs and the tile layer. The "NetHack" here replays bytes a
+    /// real NetHack 5.0 sent, so nothing in them is invented.
+    #[test]
+    fn a_local_game_reaches_the_screen() {
+        let dir = std::env::temp_dir().join(format!("nhtiles-e2e-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("nethack");
+        std::fs::write(&script, format!("#!/bin/sh\ncat '{GAME_CAPTURE}'\nsleep 1\n")).unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+        let mut profile = Profile::new("local", "This computer");
+        profile.transport = Transport::Local;
+        profile.command = script.display().to_string();
+        profile.version = NetHackVersion::V50;
+        profile.tileset_id = "vanilla-5.0.0-16".into();
+        let mut store = ProfileStore::load(dir.join("profiles.json"), Box::new(MemorySecrets::default())).unwrap();
+        store.upsert(profile.clone()).unwrap();
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let ctl = Controller::with_store(runtime.handle().clone(), Arc::new(move |e| sink.lock().unwrap().push(e)), store)
+            .unwrap();
+        ctl.connect("local", START_COLS, START_ROWS).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !seen.lock().unwrap().iter().any(|e| matches!(e, UiEvent::Status(Status::Closed(_)))) {
+            assert!(Instant::now() < deadline, "the session never closed: {:?}", seen.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut s = State::new(None);
+        let metrics = CellMetrics::new(14.0, 8.4, 1.2, 2.0, 2.0);
+        s.term = Some(TermView::new(&profile, metrics, 2.0, 0.0, TermSize { cols: START_COLS, rows: START_ROWS }));
+        s.play = Some(Play::new(profile, 0.0));
+        let events: Vec<UiEvent> = seen.lock().unwrap().drain(..).collect();
+        for event in events {
+            if let UiEvent::Stream(items) = event {
+                feed_stream(&mut s, items, 0.0);
+            }
+        }
+
+        let term = s.term.as_mut().unwrap();
+        let screen = visible(term);
+        assert!(screen.contains("welcome to NetHack"), "{screen}");
+        assert!(screen.contains("Dlvl:1"), "{screen}");
+        assert!(screen.contains("|....@"), "{screen}");
+        let sheet = s.sheets.get("vanilla-5.0.0-16").expect("the 5.0 sheet is bundled");
+        assert_eq!(term.paint(Some(("vanilla-5.0.0-16", sheet)), false), None, "the sheet must match");
+        assert!(term.drawn > 50, "only {} tiles drawn", term.drawn);
+    }
 }
