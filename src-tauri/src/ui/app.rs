@@ -540,7 +540,7 @@ fn masthead(s: &State) -> El {
         )
 }
 
-/// One server: the door tile when selected, a wall when not; the name over
+/// One server: a staircase down, the way into its dungeon; the name over
 /// where it runs; the version; and Edit in a cell of its own.
 ///
 /// The name and the "where" text have a line each. A long local command
@@ -566,7 +566,10 @@ fn server_row(s: &State, p: &Profile) -> El {
         .border_sides([0.0, 0.0, 0.0, 2.0], c(if on { GOLD } else { PANEL }))
         .fill(c(if on { PANEL_LIFT } else { PANEL }))
         .hover_fill(c(PANEL_LIFT))
-        .child(tile_icon(s.chrome(), if on { tiles::OPEN_DOOR } else { tiles::VERTICAL_WALL }, TILE_SCALE))
+        // Every row shows the same tile. A tile that changed with the
+        // selection read as a state of the server, and the gold bar already
+        // marks the selected row.
+        .child(tile_icon(s.chrome(), tiles::STAIRCASE_DOWN, TILE_SCALE))
         .child(
             col()
                 .grow(1.0)
@@ -736,7 +739,7 @@ fn play_screen(s: &State, play: &Play, inset: f32, k: &Kit, layer: &mut Vec<El>)
         .items_center()
         // At 1x the tile sits inside the 32-point bar with space around it.
         // At 2x it fills the bar and touches the window edge.
-        .child(tile_icon(s.chrome(), tiles::OPEN_DOOR, 1))
+        .child(tile_icon(s.chrome(), tiles::STAIRCASE_DOWN, 1))
         .child(text(server_name(&play.profile)).font(theme::body()).color(c(PARCHMENT)).nowrap())
         .child(
             el().grow(1.0)
@@ -919,10 +922,11 @@ fn display_panel(play: &Play, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(text("Saved with this server's profile.").font(theme::small()).color(c(PARCHMENT_DIM)).wrap())
 }
 
-/// The Tiles toggle: gold when the tiles show. Its label says the state
-/// too, for those who cannot tell the colours apart.
+/// The Tiles toggle. It is a quiet control: tiles are on nearly all the
+/// time, and gold would then shout from the bar all game. On, it looks
+/// pressed in; off, its text dims. Its label says the state too, for those
+/// who cannot tell the two apart.
 fn tiles_toggle(on: bool) -> El {
-    let ink = if on { GOLD } else { PARCHMENT_DIM };
     el().key("tiles")
         .role("button")
         .label(if on { "Tiles: on" } else { "Tiles: off" })
@@ -933,10 +937,10 @@ fn tiles_toggle(on: bool) -> El {
         .px(CELL)
         .center()
         .radius(theme::RADIUS)
-        .fill(c(PANEL))
+        .fill(c(if on { PANEL_LIFT } else { PANEL }))
         .hover(c(PANEL_LIFT))
-        .border(1.0, c(if on { GOLD } else { EDGE }))
-        .child(text("Tiles").font(theme::body().lh(20.0)).color(c(ink)))
+        .border(1.0, c(EDGE))
+        .child(text("Tiles").font(theme::body().lh(20.0)).color(c(if on { PARCHMENT } else { PARCHMENT_DIM })))
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -1205,6 +1209,24 @@ mod layout_tests {
             .and_then(|k| k.strip_prefix("name-").map(str::to_string))
             .unwrap_or_else(|| panic!("no name {name}"));
         all.iter().find(|e| e.key.as_deref() == Some(&format!("{prefix}-{id}"))).cloned().expect("no such key")
+    }
+
+    /// NetHack moves the cursor on every turn. A cursor that springs from its
+    /// old cell to its new one draws the eye away from the map, so it must
+    /// land at once, even in a commit that animates.
+    #[test]
+    fn the_cursor_lands_at_once() {
+        let mut rt = App::new(spec()).headless_runtime((1100.0, 760.0), Env::new(false, 1.0));
+        rt.update(|s, _| scene_play(s));
+        rt.frame(0.0);
+        rt.update(|s, tx| {
+            tx.animated();
+            let items = crate::demux::Demuxer::new().feed(b"\x1b[20;70H").into_iter().map(|i| (i, None)).collect();
+            feed_stream(s, items, 0.0);
+        });
+        rt.frame(0.016);
+        let cursor = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("term-cursor")).expect("no cursor");
+        assert_eq!(cursor.rect, cursor.target, "the cursor is still travelling");
     }
 
     /// A long local command must give way to the server's name: at the

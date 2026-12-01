@@ -298,7 +298,10 @@ impl TermView {
         let m = self.metrics;
         let (w, h) = (cols as f32 * m.width, rows as f32 * m.height);
         let style = TextStyle::new(m.font_size, 400.0).family(self.family).lh(m.height).tracking(m.tracking);
-        let mut screen = el().size(w, h).clip_rounded(0.0);
+        // A terminal changes in place: the cursor jumps and text replaces
+        // text. Rune animates commits made from a key handler, which would
+        // make the cursor glide and rows fade, so everything here lands at once.
+        let mut screen = el().size(w, h).clip_rounded(0.0).instant_changes();
         for r in 0..rows {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             (cols, m.width.to_bits(), m.height.to_bits(), m.tracking.to_bits(), m.font_size.to_bits()).hash(&mut hash);
@@ -312,7 +315,7 @@ impl TermView {
         let (cc, cr) = self.emu.cursor();
         if self.emu.cursor_visible() && self.cursor_on && cc < cols && cr < rows {
             let (x, y) = (cc as f32 * m.width, cr as f32 * m.height);
-            screen = screen.child(el().absolute(x, y).size(m.width, m.height).fill(c(CURSOR)));
+            screen = screen.child(el().key("term-cursor").absolute(x, y).size(m.width, m.height).fill(c(CURSOR)));
             let ch = self.emu.read_cell(cc, cr);
             if ch != ' ' {
                 screen = screen.child(glyph(ch, x, style, m, BACKGROUND).absolute(x, y));
