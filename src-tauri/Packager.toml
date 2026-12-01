@@ -13,7 +13,7 @@ name = "nethack-tiles-client"
 product-name = "NetHack Tiles Client"
 # `pnpm run release` bumps this with Cargo.toml. A config file gets no version
 # from Cargo, and without one every package name has an empty version in it.
-version = "0.1.11"
+version = "0.2.0"
 # The keychain service, the data directories and the cask's zap stanza are all
 # keyed on this. A change orphans every saved password and profile.
 identifier = "io.statico.nethack-tiles"
