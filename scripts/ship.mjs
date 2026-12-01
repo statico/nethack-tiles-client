@@ -22,6 +22,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { cargoVersion } from "./version.mjs";
+
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const REPO = "https://github.com/statico/nethack-tiles-client";
@@ -121,7 +123,7 @@ async function main() {
   // Picking up after a step failed: the tag exists and the builds are
   // attached, so only the notes, the publish and the tap are left.
   if (argv.includes("--finish")) {
-    const version = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
+    const version = cargoVersion(readFileSync(join(ROOT, "src-tauri/Cargo.toml"), "utf8"));
     await finish(`v${version}`, previousTagBefore(`v${version}`));
     return;
   }
@@ -135,7 +137,7 @@ async function main() {
     return;
   }
 
-  const version = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
+  const version = cargoVersion(readFileSync(join(ROOT, "src-tauri/Cargo.toml"), "utf8"));
   const tag = `v${version}`;
   const previous = previousTagBefore(tag);
 

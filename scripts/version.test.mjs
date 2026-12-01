@@ -1,10 +1,14 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, test } from "vitest";
 
 import {
+  cargoVersion,
   nextVersion,
   withCargoVersion,
   withJsonVersion,
   withLockVersion,
+  withTomlString,
 } from "./version.mjs";
 
 describe("nextVersion", () => {
@@ -126,5 +130,69 @@ version = "1.0.230"
 
   test("refuses a lockfile that does not mention the package", () => {
     expect(() => withLockVersion(lock, "not-here", "0.2.0")).toThrow(/not-here/);
+  });
+});
+
+describe("cargoVersion", () => {
+  test("reads the package version, not a dependency's", () => {
+    const manifest = '[package]\nname = "x"\nversion = "0.3.1"\n\n[dependencies]\nfoo = { version = "9" }\n';
+    expect(cargoVersion(manifest)).toBe("0.3.1");
+  });
+
+  test("refuses a manifest with no package version", () => {
+    expect(() => cargoVersion('[dependencies]\nlibc = "0.2"\n')).toThrow(/\[package\]/);
+    expect(() => cargoVersion('[package]\nname = "x"\n')).toThrow(/version/);
+  });
+});
+
+describe("withTomlString", () => {
+  const config = `product-name = "App"
+version = "0.1.0"
+binaries-dir = "target/release"
+
+[macos]
+minimum-system-version = "11.0"
+
+[deb]
+depends = ["x"]
+`;
+
+  test("rewrites a top-level key and nothing in the tables", () => {
+    const after = withTomlString(config, null, "version", "0.2.0");
+    expect(after).toContain('version = "0.2.0"');
+    expect(after).toContain('minimum-system-version = "11.0"');
+  });
+
+  test("adds a key to a table that does not have it", () => {
+    // The signing identity is added this way at release time, and it has to
+    // land in [macos], not in the next table down.
+    const after = withTomlString(config, "[macos]", "signing-identity", "Developer ID");
+    expect(after).toContain('[macos]\nsigning-identity = "Developer ID"\nminimum-system-version');
+    expect(after.indexOf("signing-identity")).toBeLessThan(after.indexOf("[deb]"));
+  });
+
+  test("adds a top-level key above the first table", () => {
+    const after = withTomlString("[macos]\n", null, "out-dir", "/tmp/out");
+    expect(after).toBe('out-dir = "/tmp/out"\n[macos]\n');
+  });
+
+  test("quotes a value that needs it", () => {
+    const after = withTomlString(config, null, "binaries-dir", 'C:\\a "b"');
+    expect(after).toContain('binaries-dir = "C:\\\\a \\"b\\""');
+  });
+
+  test("refuses a table that is not there", () => {
+    expect(() => withTomlString(config, "[nsis]", "x", "y")).toThrow(/\[nsis\]/);
+  });
+});
+
+describe("the files a release bumps", () => {
+  test("agree on the version", () => {
+    // A config file gets no version from Cargo, so the packager names its
+    // output from what Packager.toml says. A drift ships a mislabelled .dmg.
+    const root = new URL("../", import.meta.url);
+    const cargo = cargoVersion(readFileSync(new URL("src-tauri/Cargo.toml", root), "utf8"));
+    const packager = readFileSync(new URL("src-tauri/Packager.toml", root), "utf8");
+    expect(packager).toContain(`\nversion = "${cargo}"\n`);
   });
 });

@@ -1,0 +1,41 @@
+# How cargo-packager turns the release binary into the .app, .dmg, .msi,
+# setup.exe, .deb and .AppImage. Paths are relative to this directory.
+#
+#   cargo build --release
+#   cargo packager --config Packager.toml --formats dmg
+#
+# The macOS release does not use this file as it is: release-macos.mjs builds a
+# universal binary, then adds the signing identity and the universal paths.
+
+# Required in practice: without it, cargo-packager 0.11.8 tries to look up the
+# crate name by changing into the config file as if it were a directory.
+name = "nethack-tiles-client"
+product-name = "NetHack Tiles Client"
+# `pnpm run release` bumps this with Cargo.toml. A config file gets no version
+# from Cargo, and without one every package name has an empty version in it.
+version = "0.1.11"
+# The keychain service, the data directories and the cask's zap stanza are all
+# keyed on this. A change orphans every saved password and profile.
+identifier = "io.statico.nethack-tiles"
+description = "NetHack tiles client for public servers (NAO / Hardfought)"
+homepage = "https://github.com/statico/nethack-tiles-client"
+category = "Game"
+binaries-dir = "target/release"
+out-dir = "target/release/packages"
+binaries = [{ path = "nethack-tiles-client", main = true }]
+icons = [
+  "icons/32x32.png",
+  "icons/128x128.png",
+  "icons/128x128@2x.png",
+  "icons/icon.icns",
+  "icons/icon.ico",
+]
+
+[macos]
+# The cask says `depends_on macos: ">= :big_sur"`. Change both together.
+minimum-system-version = "11.0"
+
+[deb]
+# Without it every window panics at start. The -dev packages are only needed to
+# build.
+depends = ["libxkbcommon-x11-0"]

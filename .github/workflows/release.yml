@@ -13,9 +13,40 @@ on:
         description: Existing tag to build, e.g. v0.1.1
         required: true
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  # Must match PACKAGER_VERSION in scripts/release-macos.mjs: the tap and the
+  # scripts depend on the names it gives its output.
+  PACKAGER_VERSION: 0.11.8
+
 jobs:
+  # One job makes the draft before the builds start. GitHub allows more than
+  # one draft for the same tag, so two builds that each made their own would
+  # split the assets between two releases.
+  draft:
+    name: Draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "$TAG already has a release"
+            exit 0
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "NetHack Tiles Client $TAG" \
+            --notes "Download the build for your platform below.
+
+          The macOS .dmg is signed and notarised, so it opens like any other
+          app. The Windows .msi is unsigned, so SmartScreen asks for
+          \"More info > Run anyway\" on the first launch."
+
   build:
     name: ${{ matrix.name }}
+    needs: draft
     runs-on: ${{ matrix.platform }}
     permissions:
       contents: write
@@ -30,52 +61,51 @@ jobs:
           # app is damaged.
           - name: Linux
             platform: ubuntu-22.04
-            args: ""
-            targets: ""
+            formats: deb,appimage
           - name: Windows
             platform: windows-latest
-            args: ""
-            targets: ""
+            formats: wix,nsis
 
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ env.TAG }}
 
       - name: Linux build dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            libxdo-dev libssl-dev build-essential file
+            libxkbcommon-dev libwayland-dev libssl-dev build-essential file
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
-          targets: ${{ matrix.targets }}
+          toolchain: 1.99.1
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version ${{ env.PACKAGER_VERSION }}
 
-      - uses: tauri-apps/tauri-action@v0
+      - name: Build
+        working-directory: src-tauri
+        run: cargo build --release --bin nethack-tiles-client
+
+      - name: Package
+        working-directory: src-tauri
+        run: cargo packager --config Packager.toml --formats ${{ matrix.formats }}
+
+      - name: Upload
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: NetHack Tiles Client ${{ inputs.tag || github.ref_name }}
-          releaseBody: |
-            Download the build for your platform below.
-
-            The macOS .dmg is signed and notarised, so it opens like any other
-            app. The Windows .msi is unsigned, so SmartScreen asks for
-            "More info > Run anyway" on the first launch.
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(src-tauri/target/release/packages/*.{deb,AppImage,msi,exe})
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "the packager made nothing to upload" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber

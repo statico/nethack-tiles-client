@@ -1,5 +1,5 @@
 /**
- * The version number lives in five files that have to agree, so the rewriting
+ * The version number lives in several files that have to agree, so the rewriting
  * of each one is a pure function with a test rather than a sed line in a
  * release script nobody can run twice.
  *
@@ -44,8 +44,7 @@ export function nextVersion(current, bump) {
 /**
  * Rewrites the top-level `version` of a JSON file.
  *
- * Used for `package.json` and `tauri.conf.json`, which both hold the version
- * in the same place.
+ * Used for `package.json`.
  *
  * @param {string} text
  * @param {string} version
@@ -72,6 +71,56 @@ export function withCargoVersion(text, version) {
   const rewritten = table.replace(/^version = "[^"]*"$/m, `version = "${version}"`);
   if (rewritten === table) {
     throw new Error("no version to rewrite in the [package] table");
+  }
+  return text.slice(0, start) + rewritten + text.slice(end);
+}
+
+/**
+ * Reads the version of the `[package]` table in a Cargo manifest.
+ *
+ * Cargo.toml is the one file that outlives the Tauri and pnpm files, so the
+ * release scripts read the current version from it.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function cargoVersion(text) {
+  const [start, end] = tableRange(text, "[package]");
+  const version = /^version = "([^"]*)"$/m.exec(text.slice(start, end))?.[1];
+  if (!version) throw new Error("no version in the [package] table");
+  return version;
+}
+
+/**
+ * Sets a string key in one table of a TOML file, or at the top level when
+ * `table` is null. The key is replaced if it is there and added if it is not.
+ *
+ * Used for the version in Packager.toml, and for the release copy of that
+ * file, which gets the signing identity and the universal build paths.
+ *
+ * @param {string} text
+ * @param {string | null} table a header such as `[macos]`
+ * @param {string} key
+ * @param {string} value
+ * @returns {string}
+ */
+export function withTomlString(text, table, key, value) {
+  const [start, end] = table ? tableRange(text, table) : [0, firstHeader(text)];
+  const body = text.slice(start, end);
+  // A JSON string is a valid TOML basic string: same quotes, same escapes.
+  const line = `${key} = ${JSON.stringify(value)}`;
+  const existing = new RegExp(`^${escapeRegExp(key)} = .*$`, "m");
+  let rewritten;
+  if (existing.test(body)) {
+    rewritten = body.replace(existing, () => line);
+  } else if (table) {
+    const eol = body.indexOf("\n");
+    rewritten =
+      eol === -1
+        ? `${body}\n${line}\n`
+        : `${body.slice(0, eol + 1)}${line}\n${body.slice(eol + 1)}`;
+  } else {
+    rewritten = `${line}\n${body}`;
   }
   return text.slice(0, start) + rewritten + text.slice(end);
 }
@@ -108,6 +157,17 @@ function tableRange(text, header) {
   if (start === -1) throw new Error(`no ${header} table`);
   const next = text.indexOf("\n[", start + header.length);
   return [start, next === -1 ? text.length : next];
+}
+
+/**
+ * Where the first table header starts, which is where the top-level keys end.
+ *
+ * @param {string} text
+ * @returns {number}
+ */
+function firstHeader(text) {
+  const at = text.search(/^\[/m);
+  return at === -1 ? text.length : at;
 }
 
 /** @param {string} s */

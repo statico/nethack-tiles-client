@@ -43,27 +43,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
-            libxdo-dev libssl-dev build-essential file
+            libxkbcommon-dev libwayland-dev libssl-dev build-essential
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Rune follows new rustc closely and pins this version itself.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.99.1
           components: clippy
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-      # tauri-build reads the frontend bundle path from tauri.conf.json, so the
-      # bundle has to exist before anything in src-tauri compiles.
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
-
       - name: Clippy
-        run: pnpm run lint
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
       - name: Tests
-        run: pnpm run test:backend
+        working-directory: src-tauri
+        run: cargo test

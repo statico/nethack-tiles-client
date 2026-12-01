@@ -19,7 +19,8 @@
  *   export APPLE_API_ISSUER=<issuer-uuid>
  *
  * The .p8 file itself is needed. A `notarytool store-credentials` profile is
- * not enough: the Tauri bundler notarises the .app and reads only these three.
+ * not enough: cargo-packager notarises the .app and this script passes it only
+ * these three.
  *
  * To keep the key out of the file system, name a 1Password reference instead
  * of a path. The key is then written to a private temporary file for the
@@ -44,12 +45,33 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { cargoVersion, withTomlString } from "./version.mjs";
+
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+
+const CRATE = join(ROOT, "src-tauri");
+
+/** The binary cargo builds and the packager puts in the .app. */
+const BINARY = "nethack-tiles-client";
+
+/**
+ * The packager version the release is made with. Its output names are what
+ * the tap and `pickLocalDmg` look for, so a new version is a deliberate change.
+ */
+const PACKAGER_VERSION = "0.11.8";
 
 /**
  * The Apple developer team to sign as.
@@ -62,8 +84,16 @@ const TEAM_ID = "TA59XVWN77";
 /** The keychain item holding the Apple ID and its app-specific password. */
 const NOTARY_ITEM = "nethack-tiles-notary";
 
-/** Where a universal build leaves its bundles. */
-const BUNDLE = "src-tauri/target/universal-apple-darwin/release/bundle";
+/** Where the lipo'd binary goes, and where the .app and the .dmg come out. */
+const UNIVERSAL = "src-tauri/target/universal-apple-darwin/release";
+const BUNDLE = `${UNIVERSAL}/packages`;
+
+/**
+ * The copy of Packager.toml that the release packages with. It sits beside
+ * the original because the packager reads relative paths from the directory
+ * of its config file.
+ */
+const RELEASE_CONFIG = "src-tauri/.packager-release.toml";
 
 const APP = "NetHack Tiles Client.app";
 
@@ -73,7 +103,7 @@ const TARGETS = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
 /**
  * Reports which Rust targets `rustup` is missing.
  *
- * A default toolchain has only the host architecture, and the bundler does not
+ * A default toolchain has only the host architecture, and cargo does not
  * notice the other one is absent until it has finished compiling the first —
  * over a minute of work before the error appears.
  *
@@ -184,34 +214,34 @@ function main() {
   // before it commits rather than after it compiles.
   if (argv.includes("--check")) {
     requireTargets();
+    requirePackager();
     const credentials = resolveCredentials();
     console.log(`ready to sign as ${credentials.APPLE_SIGNING_IDENTITY}`);
     return;
   }
 
-  const version = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
+  const version = cargoVersion(readFileSync(join(ROOT, "src-tauri/Cargo.toml"), "utf8"));
   const tag = `v${version}`;
 
   const credentials = resolveCredentials();
 
   if (!skipBuild) {
     requireTargets();
+    requirePackager();
     console.log(`building ${tag} as ${credentials.APPLE_SIGNING_IDENTITY}`);
-    // Notarisation is a round trip to Apple and the wait is most of the time
-    // this takes; the output is left visible so it does not look hung.
-    run("npx", ["tauri", "build", "--target", "universal-apple-darwin"], credentials);
+    build(credentials);
   }
 
-  const dmgDir = join(ROOT, BUNDLE, "dmg");
+  const dmgDir = join(ROOT, BUNDLE);
   if (!existsSync(dmgDir)) {
-    fail(`no build to release: ${BUNDLE}/dmg does not exist`);
+    fail(`no build to release: ${BUNDLE} does not exist`);
   }
   const dmg = pickLocalDmg(readdirSync(dmgDir), version);
   if (!dmg) {
-    fail(`no _${version}_universal.dmg in ${BUNDLE}/dmg; build without --skip-build`);
+    fail(`no _${version}_universal.dmg in ${BUNDLE}; build without --skip-build`);
   }
 
-  verify(join(ROOT, BUNDLE, "macos", APP));
+  verify(join(dmgDir, APP));
   const path = join(dmgDir, dmg);
   notariseDisk(path, credentials);
   console.log(`  ${dmg}`);
@@ -230,8 +260,69 @@ function main() {
 }
 
 /**
- * Checks for both architectures before anything is compiled, since the
- * bundler builds one and only then discovers the other is unavailable.
+ * Builds both architectures, joins them with `lipo`, and packages the result
+ * into a signed and notarised .app inside a signed .dmg.
+ *
+ * cargo-packager has no universal build of its own. Given the target
+ * `universal-apple-darwin` it only names the .dmg `_universal`, and it takes
+ * the binary from `binaries-dir` as it finds it.
+ *
+ * @param {Record<string, string>} credentials
+ */
+function build(credentials) {
+  const slices = TARGETS.map((target) => {
+    run("cargo", ["build", "--release", "--bin", BINARY, "--target", target], {}, CRATE);
+    return join(CRATE, "target", target, "release", BINARY);
+  });
+
+  const universal = join(ROOT, UNIVERSAL);
+  mkdirSync(universal, { recursive: true });
+  run("lipo", ["-create", "-output", join(universal, BINARY), ...slices]);
+
+  // The packager reads the signing identity only from its config, so the
+  // release packages from a copy that names it. The identity is not secret,
+  // but it holds the developer's name, so it stays out of the repository.
+  let config = readFileSync(join(CRATE, "Packager.toml"), "utf8");
+  config = withTomlString(config, null, "binaries-dir", universal);
+  config = withTomlString(config, null, "out-dir", join(ROOT, BUNDLE));
+  config = withTomlString(config, "[macos]", "signing-identity", credentials.APPLE_SIGNING_IDENTITY);
+  const configPath = join(ROOT, RELEASE_CONFIG);
+  writeFileSync(configPath, config);
+  process.on("exit", () => rmSync(configPath, { force: true }));
+
+  // Notarisation is a round trip to Apple and the wait is most of the time
+  // this takes; the output is left visible so it does not look hung.
+  run(
+    "cargo",
+    [
+      "packager",
+      "--config",
+      configPath,
+      "--target",
+      "universal-apple-darwin",
+      "--formats",
+      "app,dmg",
+    ],
+    credentials,
+  );
+}
+
+/**
+ * Checks that cargo-packager is installed, before a minute of compiling.
+ */
+function requirePackager() {
+  const result = spawnSync("cargo", ["packager", "--version"], { cwd: ROOT, encoding: "utf8" });
+  if (result.status !== 0) {
+    fail(
+      "cargo-packager is not installed:\n" +
+        `  cargo install cargo-packager --locked --version ${PACKAGER_VERSION}`,
+    );
+  }
+}
+
+/**
+ * Checks for both architectures before anything is compiled, since cargo
+ * builds one and only then discovers the other is unavailable.
  */
 function requireTargets() {
   const missing = missingTargets(capture("rustup", ["target", "list", "--installed"]));
@@ -399,7 +490,7 @@ export function notaryAuth(credentials) {
 /**
  * Notarises the disk image itself, which the bundler does not do.
  *
- * Tauri notarises the .app and then builds the .dmg around it, so the image
+ * cargo-packager notarises the .app and then builds the .dmg around it, so the image
  * carries a signature but no ticket. That is invisible to `brew`, which
  * downloads with curl and copies out the stapled app, and fatal to anyone
  * using the releases page: a browser sets com.apple.quarantine on the .dmg,
@@ -465,9 +556,10 @@ function requireDraft(tag) {
  * @param {string} file
  * @param {string[]} args
  * @param {Record<string, string>} [env] added to this process's environment
+ * @param {string} [cwd] where a rust-toolchain.toml would be looked for
  */
-function run(file, args, env) {
-  execFileSync(file, args, { cwd: ROOT, stdio: "inherit", env: { ...process.env, ...env } });
+function run(file, args, env, cwd = ROOT) {
+  execFileSync(file, args, { cwd, stdio: "inherit", env: { ...process.env, ...env } });
 }
 
 /**

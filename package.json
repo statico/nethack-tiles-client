@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "app": "tauri dev",
-    "app:build": "tauri build",
+    "app:build": "cargo build --release --manifest-path src-tauri/Cargo.toml && cargo packager --config src-tauri/Packager.toml",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:backend": "cargo test --manifest-path src-tauri/Cargo.toml",
