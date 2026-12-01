@@ -33,6 +33,11 @@ regex = "1.13.1"
 log = "0.4.33"
 # Pinned exactly: its API changes between minor versions. See term/emulator.rs.
 alacritty_terminal = "=0.26.0"
+# The native UI. Pinned to one commit of the `dev` branch: Rune has no
+# releases, and every pin below must name the same commit. To update, change
+# all of them together, then look for "Patch ... was not used" warnings.
+rune = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8", features = ["native-file-dialog"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8", default-features = false }
 
 # Only for the pseudo-terminal a locally installed NetHack needs; see local.rs.
 [target.'cfg(unix)'.dependencies]
@@ -48,3 +53,16 @@ keyring = { version = "4.1.6", features = ["windows-native-keyring-store"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "4.1.6", features = ["zbus-secret-service-keyring-store"] }
+
+# Rune builds on its own forks of these crates. Cargo reads patches only from
+# the workspace root, so they must be here and not only in Rune.
+[patch.crates-io]
+winit                  = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+sctk-adwaita           = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+parley_engine          = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+wgpu-hal               = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+naga                   = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+accesskit_windows      = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+accesskit_macos        = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }
+accesskit_unix         = { git = "https://github.com/anomalyco/rune", rev = "7940c8375d75654e9e8c8c097418949cb2e9c8c8" }

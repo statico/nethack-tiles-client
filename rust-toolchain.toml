@@ -1,0 +1,5 @@
+# Rune follows new rustc releases closely and pins this version itself.
+# A different compiler can fail to build it.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
