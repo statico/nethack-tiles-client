@@ -50,7 +50,11 @@ pub fn meta_byte(key: &KeyInput) -> Option<u8> {
         return None;
     }
     if let Some(letter) = letter(key.code) {
-        let ch = if m.shift { letter } else { letter.to_ascii_lowercase() };
+        let ch = if m.shift {
+            letter
+        } else {
+            letter.to_ascii_lowercase()
+        };
         return Some(0x80 | ch);
     }
     // Anything else -- arrows, function keys, punctuation whose position

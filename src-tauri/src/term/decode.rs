@@ -70,7 +70,9 @@ pub fn decode_stream(bytes: &[u8]) -> String {
             .filter(|rest| rest.iter().all(|r| (0x80..=0xbf).contains(r)))
             .and_then(|rest| {
                 let lead = u32::from(b & (0x7f >> need));
-                let cp = rest.iter().fold(lead, |cp, &r| (cp << 6) | u32::from(r & 0x3f));
+                let cp = rest
+                    .iter()
+                    .fold(lead, |cp, &r| (cp << 6) | u32::from(r & 0x3f));
                 char::from_u32(cp)
             });
         match decoded {
