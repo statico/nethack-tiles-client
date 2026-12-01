@@ -10,6 +10,8 @@ pub mod profiles;
 pub mod session;
 pub mod ssh;
 pub mod statelog;
+pub mod overlay;
+pub mod term;
 pub mod tileset;
 pub mod tilesrc;
 
