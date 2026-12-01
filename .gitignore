@@ -33,3 +33,6 @@ src-tauri/target
 
 # The notary credentials this Mac releases with. See .env.release.example.
 .env.release
+
+# The App Store Connect notary key. See .env.release.example.
+*.p8
