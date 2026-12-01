@@ -85,6 +85,19 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # cargo-packager 0.11.8 saves the AppRun it downloads as 0764, so the
+      # copy in the AppDir is 0744. appimagetool builds since November 2026
+      # refuse an AppRun that other users cannot run. The packager downloads
+      # only what is missing, so a copy put there first is the one it uses.
+      - name: Give AppRun the mode appimagetool wants
+        if: runner.os == 'Linux'
+        run: |
+          dir="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/AppRun-x86_64" \
+            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 755 "$dir/AppRun-x86_64"
+
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked --version ${{ env.PACKAGER_VERSION }}
 
