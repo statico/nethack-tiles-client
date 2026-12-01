@@ -13,6 +13,7 @@ use crate::glyph::{GlyphFlags, NetHackVersion};
 use crate::profiles::{Profile, Transport};
 use crate::term::size::TermSize;
 use crate::tileset::{Tileset, TilesetManifest};
+use crate::update::{self, Release};
 use crate::ui::model::{
     Banner, DISPLAY_SAVE_DEBOUNCE_S, Play, ServerVersionSeen, TILEDATA_GRACE_S, Tone, fmt2, font_choices,
     font_label, new_profile, password_to_save, pick_selected, server_name, server_where, status_line, tiles,
@@ -66,6 +67,8 @@ pub struct State {
     /// it, because it holds a thread and an image, which `Play` must not.
     pub term: Option<TermView>,
     pub error: Option<String>,
+    /// A newer release than this one, until the player dismisses it.
+    pub update: Option<Release>,
 }
 
 impl State {
@@ -92,6 +95,7 @@ impl State {
             play: None,
             term: None,
             error,
+            update: None,
         }
     }
 
@@ -492,6 +496,35 @@ fn banner(b: &Banner) -> El {
         .child(body)
 }
 
+/// A newer release is out. It shows only on the list and the form, never
+/// over a game.
+fn update_banner(r: &Release) -> El {
+    let url = r.url.clone();
+    row()
+        .key("update")
+        .role("status")
+        .w_full()
+        .fill(c(PANEL))
+        .border_sides([0.0, 0.0, 0.0, 2.0], c(GOLD))
+        .pl(2.0 * CELL)
+        .pr(CELL)
+        .py(CELL)
+        .gap(CELL)
+        .items_center()
+        .child(
+            el().grow(1.0).min_w(0.0).child(
+                text(format!("Version {} is out. You have {}.", r.version, env!("CARGO_PKG_VERSION")))
+                    .font(theme::body())
+                    .color(c(PARCHMENT))
+                    .wrap(),
+            ),
+        )
+        .child(button("Download", Look::Secondary, "update-download").on_press_tx(move |_: &mut State, tx: &mut Tx| {
+            let _ = tx.open_url(&url);
+        }))
+        .child(button("Dismiss", Look::Quiet, "update-dismiss").on_press(|s: &mut State| s.update = None))
+}
+
 fn error_banner(e: &str) -> El {
     row()
         .key("error")
@@ -703,6 +736,7 @@ fn page(s: &State, k: &Kit, layer: &mut Vec<El>, inset: f32) -> El {
         .pb(4.0 * CELL)
         .gap(3.0 * CELL)
         .child(masthead(s))
+        .children(s.update.as_ref().map(update_banner))
         .children(s.error.as_deref().map(error_banner))
         .child(content);
     col()
@@ -1049,6 +1083,11 @@ fn scene_play_banners(s: &mut State) {
     }
 }
 
+fn scene_update(s: &mut State) {
+    scene_list(s);
+    s.update = Some(Release { version: "9.9.9".into(), url: format!("{REPO_URL}/releases/tag/v9.9.9") });
+}
+
 fn spec() -> AppSpec<State> {
     AppSpec::<State> {
         min_size: Some((80.0 * CELL, 50.0 * CELL)),
@@ -1065,6 +1104,7 @@ fn spec() -> AppSpec<State> {
             ("play-ascii", scene_play_ascii),
             ("play-display", scene_play_display),
             ("play-banners", scene_play_banners),
+            ("update", scene_update),
         ],
         ..AppSpec::new("NetHack Tiles Client", (1100.0, 760.0), || State::new(None), view)
     }
@@ -1082,7 +1122,15 @@ pub fn run() {
         .on_key_capture(capture_key)
         .on_ime(on_ime)
         .on_focus(on_focus)
-        .on_ready(move |_| start_controller(handle.clone()))
+        .on_ready(move |_| {
+            start_controller(handle.clone());
+            let handle = handle.clone();
+            std::thread::spawn(move || {
+                if let Some(r) = update::check() {
+                    handle.update(move |s, _| s.update = Some(r));
+                }
+            });
+        })
         .run();
 }
 

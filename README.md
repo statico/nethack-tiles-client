@@ -47,6 +47,11 @@ The macOS build is signed with a Developer ID and notarised, so it opens like
 any other app. The Windows `.msi` is unsigned, so SmartScreen wants "More info
 ▸ Run anyway".
 
+When the app starts, it asks GitHub for the latest release, with `curl`. If
+that release is newer, a banner on the server list says so. The request is
+the same for every player and carries nothing about you. If `curl` is not
+installed, no banner shows.
+
 To build it yourself, see [Running](#running).
 
 ## Requirements
@@ -517,6 +522,7 @@ src/
   ssh.rs                 russh transport
   local.rs               local NetHack in a pseudo-terminal
   autologin.rs           dgamelaunch login state machine
+  update.rs              asks GitHub whether a newer release is out
 examples/                tiles2png, appicon, capture
 fonts/                   PT Mono and its licence
 Packager.toml            cargo-packager settings

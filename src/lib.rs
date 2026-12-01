@@ -15,3 +15,4 @@ pub mod term;
 pub mod tileset;
 pub mod tilesrc;
 pub mod ui;
+pub mod update;

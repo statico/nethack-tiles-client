@@ -41,6 +41,7 @@ The app can also run a local NetHack in a pseudo-terminal.
 | `src/glyph.rs` | Decodes tile numbers and glyph flags. |
 | `src/tileset.rs` | Tile sheet geometry and manifests. |
 | `src/autologin.rs` | The dgamelaunch login state machine. |
+| `src/update.rs` | Asks GitHub for the latest release, with `curl`, for the update banner. |
 | `src/profiles.rs` | Profile storage. Passwords go to the keychain. |
 | `examples/` | Developer tools. `tiles2png` builds a tile sheet. `appicon` draws the icon. `capture` records server bytes. |
 | `Packager.toml` | The cargo-packager settings. |
