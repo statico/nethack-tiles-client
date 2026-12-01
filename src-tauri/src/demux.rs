@@ -30,11 +30,8 @@
 //! terminal state can resolve the target cell by reading the cursor position
 //! once all preceding text has been processed.
 
-use serde::Serialize;
-
 /// A tile-protocol event decoded out of the stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TileEvent {
     /// `ESC [ 1 ; 0 ; <tile> [ ; <flags> ] z` -- the next character written
     /// stands for tile `tile`. `flags` is NetHack's `MG_*` bitmask, whose bit
@@ -57,12 +54,10 @@ pub enum TileEvent {
 }
 
 /// One item of the demultiplexed stream, in the order NetHack produced it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamItem {
     /// Bytes to hand to the terminal emulator verbatim.
     Text {
-        #[serde(with = "serde_bytes_as_latin1")]
         bytes: Vec<u8>,
         /// True when these bytes put characters on the screen, false when they
         /// are escape sequences or control codes.
@@ -97,19 +92,6 @@ impl StreamItem {
             bytes: bytes.into(),
             prints: false,
         }
-    }
-}
-
-/// Serializes raw bytes as a latin-1 string so the frontend can rebuild the
-/// exact byte sequence. The stream is not valid UTF-8 in general (NetHack can
-/// emit IBMgraphics / DECgraphics high bytes), so `String::from_utf8` would be
-/// lossy.
-mod serde_bytes_as_latin1 {
-    use serde::Serializer;
-
-    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        let latin1: String = bytes.iter().map(|&b| b as char).collect();
-        s.serialize_str(&latin1)
     }
 }
 

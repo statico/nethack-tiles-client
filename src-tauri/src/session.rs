@@ -62,6 +62,12 @@ impl Session {
         !self.commands.is_closed()
     }
 
+    /// Whether both handles drive the same session. A session that ends late
+    /// must not clear the slot when a newer session holds it.
+    pub fn same_as(&self, other: &Session) -> bool {
+        self.commands.same_channel(&other.commands)
+    }
+
     fn send(&self, command: Command) -> Result<(), Disconnected> {
         self.commands.send(command).map_err(|_| Disconnected)
     }
