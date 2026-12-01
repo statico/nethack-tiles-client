@@ -37,6 +37,7 @@ directories = "6.0.0"
 toml = "1.1.4"
 thiserror = "2.0.19"
 base64 = "0.23.0"
+regex = "1.13.1"
 log = "0.4.33"
 tauri-plugin-dialog = "2.7.2"
 

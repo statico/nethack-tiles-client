@@ -1,12 +1,14 @@
 //! Writes the LLM state-log directory.
 //!
-//! The frontend decides the text. This module only creates, replaces, and
+//! `snapshot` decides the text. This module only creates, replaces, and
 //! deletes a fixed set of names so a bad IPC payload cannot write elsewhere.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+
+pub mod snapshot;
 
 /// Files this module will create or delete. Anything else in the directory
 /// belongs to the player.

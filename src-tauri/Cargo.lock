@@ -2776,6 +2776,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "regex",
  "russh",
  "serde",
  "serde_json",
