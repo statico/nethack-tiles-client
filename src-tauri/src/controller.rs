@@ -44,6 +44,21 @@ const BUNDLED_TILESETS: &[(&str, &[u8])] = &[
     ),
 ];
 
+/// The bundled tilesets by id. The window also cuts its own tiles from
+/// them, and it must draw before the controller exists.
+pub fn bundled_tilesets() -> Result<HashMap<String, Tileset>, String> {
+    let mut tilesets = HashMap::new();
+    for (manifest_json, png) in BUNDLED_TILESETS {
+        let manifest: TilesetManifest =
+            serde_json::from_str(manifest_json).map_err(|e| e.to_string())?;
+        let id = manifest.id.clone();
+        let tileset = Tileset::load(manifest, png.to_vec())
+            .map_err(|e| format!("the bundled tileset {id} is unusable: {e}"))?;
+        tilesets.insert(id, tileset);
+    }
+    Ok(tilesets)
+}
+
 /// Something the UI must react to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiEvent {
@@ -141,20 +156,11 @@ impl Controller {
     /// A controller over a given store. Tests use it to stay off the real
     /// config file and keychain.
     pub fn with_store(runtime: Handle, ui: UiSender, store: ProfileStore) -> Result<Self, String> {
-        let mut tilesets = HashMap::new();
-        for (manifest_json, png) in BUNDLED_TILESETS {
-            let manifest: TilesetManifest =
-                serde_json::from_str(manifest_json).map_err(|e| e.to_string())?;
-            let id = manifest.id.clone();
-            let tileset = Tileset::load(manifest, png.to_vec())
-                .map_err(|e| format!("the bundled tileset {id} is unusable: {e}"))?;
-            tilesets.insert(id, tileset);
-        }
         Ok(Controller {
             runtime,
             ui,
             profiles: Arc::new(Mutex::new(store)),
-            tilesets,
+            tilesets: bundled_tilesets()?,
             session: Arc::new(Mutex::new(None)),
         })
     }
