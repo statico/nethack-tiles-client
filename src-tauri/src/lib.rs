@@ -13,3 +13,4 @@ pub mod statelog;
 pub mod term;
 pub mod tileset;
 pub mod tilesrc;
+pub mod ui;
