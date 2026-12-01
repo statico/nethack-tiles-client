@@ -31,6 +31,22 @@ pub struct TilesetManifest {
     pub tile_count: u32,
 }
 
+impl TilesetManifest {
+    /// See [`Tileset::tile_rect`]. On the manifest so the overlay painter can
+    /// work out geometry without the pixels.
+    pub fn tile_rect(&self, index: u32) -> Option<TileRect> {
+        if index >= self.tile_count {
+            return None;
+        }
+        Some(TileRect {
+            x: (index % self.columns) * self.tile_width,
+            y: (index / self.columns) * self.tile_height,
+            width: self.tile_width,
+            height: self.tile_height,
+        })
+    }
+}
+
 /// Where a tile lives inside the sheet, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TileRect {
@@ -122,15 +138,7 @@ impl Tileset {
     /// A `None` here means the sheet does not match the server's NetHack
     /// version; callers draw a placeholder and warn the user.
     pub fn tile_rect(&self, index: u32) -> Option<TileRect> {
-        if index >= self.manifest.tile_count {
-            return None;
-        }
-        Some(TileRect {
-            x: (index % self.manifest.columns) * self.manifest.tile_width,
-            y: (index / self.manifest.columns) * self.manifest.tile_height,
-            width: self.manifest.tile_width,
-            height: self.manifest.tile_height,
-        })
+        self.manifest.tile_rect(index)
     }
 
     /// The decoded sheet, ready to upload as a texture.

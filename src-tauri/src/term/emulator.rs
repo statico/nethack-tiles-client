@@ -156,6 +156,28 @@ impl Emulator {
     }
 }
 
+// The overlay code was written against xterm.js, which addresses cells as
+// (row, col) and has no cell past the edge.
+impl crate::overlay::TerminalPort for Emulator {
+    fn write(&mut self, text: &str) {
+        Emulator::write(self, text);
+    }
+
+    fn cursor(&self) -> (usize, usize) {
+        let (col, row) = Emulator::cursor(self);
+        (row, col)
+    }
+
+    fn size(&self) -> (usize, usize) {
+        let (cols, rows) = Emulator::size(self);
+        (rows, cols)
+    }
+
+    fn read_cell(&self, row: usize, col: usize) -> Option<char> {
+        self.cell(col, row).map(|_| Emulator::read_cell(self, col, row))
+    }
+}
+
 fn color(color: Color) -> TermColor {
     match color {
         Color::Spec(rgb) => TermColor::Rgb(rgb.r, rgb.g, rgb.b),
@@ -175,6 +197,21 @@ fn color(color: Color) -> TermColor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlay::TerminalPort;
+
+    #[test]
+    fn the_player_sees_rows_first_and_nothing_off_screen() {
+        // The player addresses cells as (row, col) and needs `None` past the
+        // edge, where the emulator itself reads a space.
+        let mut emu = Emulator::new(4, 2);
+        TerminalPort::write(&mut emu, "\x1b[2;3H@");
+        assert_eq!(TerminalPort::read_cell(&emu, 1, 2), Some('@'));
+        assert_eq!(TerminalPort::read_cell(&emu, 0, 0), Some(' '));
+        assert_eq!(TerminalPort::read_cell(&emu, 2, 0), None);
+        assert_eq!(TerminalPort::read_cell(&emu, 0, 4), None);
+        assert_eq!(TerminalPort::cursor(&emu), (1, 3));
+        assert_eq!(TerminalPort::size(&emu), (2, 4));
+    }
 
     fn row_text(emu: &Emulator, row: usize) -> String {
         (0..emu.size().0).map(|c| emu.read_cell(c, row)).collect()
@@ -184,9 +221,8 @@ mod tests {
     fn decoded_cp437_wall_lands_in_its_cell() {
         // `decode` turns IBMgraphics 0xCD into U+2550. The emulator gets text,
         // not bytes, so the wall must come out as the same character.
-        // TODO(merge): feed `term::decode` output of b"\xcd" once it exists.
         let mut emu = Emulator::new(10, 3);
-        emu.write("\u{2550}");
+        emu.write(&crate::term::decode::decode_stream(b"\xcd"));
         assert_eq!(emu.read_cell(0, 0), '═');
         assert_eq!(emu.cursor(), (1, 0));
     }
