@@ -112,6 +112,12 @@ pub fn kit() -> Kit {
     p.surface_hover = c(PANEL_LIFT);
     p.bg_button_neutral = c(PANEL);
     p.hover = c(PANEL_LIFT);
+    // Popup menus. Left to the kit, the gold seed tints them brown. Panel,
+    // not the lift, so the hovered item still shows against the menu.
+    p.layer_01 = c(PANEL);
+    p.layer_02 = c(PANEL);
+    p.layer_03 = c(PANEL);
+    p.layer_04 = c(PANEL);
     p.text_base = c(PARCHMENT);
     p.text_strong = c(PARCHMENT);
     p.text_muted = c(PARCHMENT_DIM);
@@ -210,6 +216,16 @@ mod tests {
         }
         // The primary button: deep text on gold.
         assert!(contrast(DEEP, GOLD) >= 4.5);
+    }
+
+    /// The kit derives its popup layers from the seed, and the gold accent
+    /// tints them brown. An open select drew its menu in that brown.
+    #[test]
+    fn popup_layers_use_the_palette() {
+        let k = kit();
+        for l in [k.c.layer_01, k.c.layer_02, k.c.layer_03, k.c.layer_04] {
+            assert_eq!(l, c(PANEL));
+        }
     }
 
     #[test]
