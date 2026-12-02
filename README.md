@@ -7,7 +7,7 @@
 [![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)](https://github.com/statico/nethack-tiles-client/releases/latest)
 [![License](https://img.shields.io/github/license/statico/nethack-tiles-client)](LICENSE)
 
-<img height="400" alt="CleanShot 2026-08-01 at 16 41 21@2x" src="https://github.com/user-attachments/assets/4bc250ee-b408-48ff-bea0-abd8d487fa27" />
+<img height="400" alt="CleanShot 2026-12-01 at 19 55 33@2x" src="https://github.com/user-attachments/assets/7e6ba9dc-5c28-48e8-b955-0d0ac78adcf1" />
 
 A cross-platform desktop client for playing NetHack on the public servers
 (nethack.alt.org, Hardfought) with graphical tiles. It connects over SSH, reads
