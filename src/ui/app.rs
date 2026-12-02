@@ -200,7 +200,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-/// The terminal's timed work: paint, resize, state log and cursor blink.
+/// The terminal's timed work: paint, resize and state log.
 fn poll_term(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (Some(play), Some(term)) = (&mut s.play, &mut s.term) else { return false };
     let mut changed = false;
@@ -218,10 +218,6 @@ fn poll_term(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         }
     }
     term.write_log(now, false);
-    let on = term.blink.visible(now);
-    changed |= on != term.cursor_on;
-    term.cursor_on = on;
-    tx.wake_after(Duration::from_secs_f64((term.blink.next_change(now) - now).max(0.0)));
     for due in [term.resize.deadline(), term.log_deadline()].into_iter().flatten() {
         tx.wake_after(Duration::from_secs_f64((due - now).max(0.0)));
     }
@@ -261,7 +257,7 @@ fn connect(s: &mut State, id: &str, tx: &mut Tx) {
     }
     let size = TermSize { cols: START_COLS, rows: START_ROWS };
     let metrics = measure_cell(&profile, tx.scale());
-    s.term = Some(TermView::new(&profile, metrics, tx.scale(), tx.clock(), size));
+    s.term = Some(TermView::new(&profile, metrics, tx.scale(), size));
     s.play = Some(Play::new(profile, tx.clock()));
 }
 
@@ -1050,7 +1046,7 @@ fn scene_play(s: &mut State) {
     p.letter_spacing = 4.0;
     p.line_height = 1.2;
     s.status = Some(Status::Connected(p.host.clone()));
-    s.term = Some(TermView::new(&p, measure_cell(&p, 2.0), 2.0, 0.0, TermSize { cols: START_COLS, rows: START_ROWS }));
+    s.term = Some(TermView::new(&p, measure_cell(&p, 2.0), 2.0, TermSize { cols: START_COLS, rows: START_ROWS }));
     s.play = Some(Play::new(p, 0.0));
     let bytes = std::fs::read(GAME_CAPTURE).unwrap_or_default();
     let items = crate::demux::Demuxer::new().feed(&bytes).into_iter().map(|i| (i, None)).collect();
@@ -1224,7 +1220,7 @@ mod tests {
 
         let mut s = State::new(None);
         let metrics = CellMetrics::new(14.0, 8.4, 1.2, 2.0, 2.0);
-        s.term = Some(TermView::new(&profile, metrics, 2.0, 0.0, TermSize { cols: START_COLS, rows: START_ROWS }));
+        s.term = Some(TermView::new(&profile, metrics, 2.0, TermSize { cols: START_COLS, rows: START_ROWS }));
         s.play = Some(Play::new(profile, 0.0));
         let events: Vec<UiEvent> = seen.lock().unwrap().drain(..).collect();
         for event in events {

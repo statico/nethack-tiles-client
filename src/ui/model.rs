@@ -8,7 +8,7 @@ use crate::controller::Status;
 use crate::glyph::NetHackVersion;
 use crate::overlay::paint::PaintReport;
 use crate::profiles::{Profile, Transport};
-use crate::term::size::{TermSize, same_size};
+use crate::term::size::{TermSize, fit, same_size};
 use crate::tileset::TilesetManifest;
 
 /// How long to wait for tile codes before the play screen suggests the
@@ -209,9 +209,6 @@ pub const RESIZE_SETTLE_S: f64 = 0.2;
 /// files are for a reader that looks now and then, not for each frame.
 pub const STATE_LOG_DEBOUNCE_S: f64 = 0.15;
 
-/// Half a cursor blink: xterm.js's period.
-pub const CURSOR_BLINK_S: f64 = 0.53;
-
 /// A value that waits until no newer value comes for a time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Debounce<T> {
@@ -280,37 +277,31 @@ impl ResizeSettle {
     }
 }
 
-/// The cursor blink. Activity shows the cursor again, as in xterm.js, so it
-/// is never hidden at the moment the player looks for it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Blink {
-    start: f64,
-}
+/// The smallest font that is still legible, in points.
+const MIN_FONT: f32 = 6.0;
 
-impl Blink {
-    pub fn new(now: f64) -> Self {
-        Blink { start: now }
-    }
-
-    pub fn reset(&mut self, now: f64) {
-        self.start = now;
-    }
-
-    pub fn visible(&self, now: f64) -> bool {
-        (((now - self.start) / CURSOR_BLINK_S).floor() as i64) % 2 == 0
-    }
-
-    /// When the cursor next shows or hides.
-    pub fn next_change(&self, now: f64) -> f64 {
-        let phases = ((now - self.start) / CURSOR_BLINK_S).floor() + 1.0;
-        self.start + phases * CURSOR_BLINK_S
+/// The cell for the largest font, up to `wanted`, at which an 80 x 24 screen
+/// fits a `w` x `h` area. `cell` measures the cell at a font size.
+///
+/// NetHack draws an 80-column map and a 24-row screen. A smaller terminal
+/// wraps the map, and the wrapped glyphs then land where no tile is. A
+/// smaller font is better than a broken map.
+pub fn fitting_cell(wanted: f32, w: f32, h: f32, cell: impl Fn(f32) -> CellMetrics) -> CellMetrics {
+    let mut size = wanted.max(MIN_FONT);
+    loop {
+        let m = cell(size);
+        let fits = fit(w, h, m.width, m.height);
+        if (fits.cols >= 80 && fits.rows >= 24) || size <= MIN_FONT {
+            return m;
+        }
+        size = (size - 1.0).max(MIN_FONT);
     }
 }
 
 /// The terminal font size in points. The web app had the same floor: under
 /// 6 points nothing is legible.
 pub fn font_px(p: &Profile) -> f32 {
-    (p.font_size as f32 * p.scale).round().max(6.0)
+    (p.font_size as f32 * p.scale).round().max(MIN_FONT)
 }
 
 /// The terminal grid in points.
@@ -926,16 +917,35 @@ mod tests {
         assert_eq!(r.due(3.21), Some(size(80, 24)));
     }
 
+    /// A cell that grows with the font, as a monospace font does.
+    fn cell_at(px: f32) -> CellMetrics {
+        CellMetrics::new(px, px * 0.6, 1.2, 0.0, 2.0)
+    }
+
     #[test]
-    fn cursor_blinks_and_activity_shows_it_again() {
-        let mut b = Blink::new(0.0);
-        assert!(b.visible(0.1));
-        assert!(!b.visible(CURSOR_BLINK_S + 0.01));
-        assert!(b.visible(2.0 * CURSOR_BLINK_S + 0.01));
-        b.reset(10.0 + CURSOR_BLINK_S * 0.5);
-        assert!(b.visible(10.0 + CURSOR_BLINK_S));
-        let next = b.next_change(10.0 + CURSOR_BLINK_S);
-        assert!((next - (10.0 + CURSOR_BLINK_S * 1.5)).abs() < 1e-9);
+    fn a_font_too_big_for_the_window_shrinks_until_80_columns_fit() {
+        // At 32 points only 41 columns fit 800 points, and NetHack wraps
+        // its 80-column map. At 17 points the cell rounds to 10, so 80 fit.
+        let m = fitting_cell(32.0, 800.0, 700.0, cell_at);
+        assert_eq!(m.font_size, 17.0);
+        assert!(fit(800.0, 700.0, m.width, m.height).cols >= 80);
+    }
+
+    #[test]
+    fn a_window_too_short_for_24_rows_shrinks_the_font_too() {
+        let m = fitting_cell(16.0, 2000.0, 300.0, cell_at);
+        assert!(fit(2000.0, 300.0, m.width, m.height).rows >= 24);
+        assert_eq!(m.font_size, 10.0);
+    }
+
+    #[test]
+    fn a_font_that_fits_is_left_alone() {
+        assert_eq!(fitting_cell(12.0, 2000.0, 1000.0, cell_at).font_size, 12.0);
+    }
+
+    #[test]
+    fn the_font_never_shrinks_below_legible() {
+        assert_eq!(fitting_cell(16.0, 100.0, 100.0, cell_at).font_size, 6.0);
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::term::emulator::{CellStyle, Emulator, TermColor};
 use crate::term::keys::{self, KeyInput};
 use crate::term::size::{TermSize, clamp_size, fit};
 use crate::ui::model::{
-    Blink, CellMetrics, Debounce, ResizeSettle, STATE_LOG_DEBOUNCE_S, SheetMismatch, font_px, sheet_mismatch,
+    CellMetrics, Debounce, ResizeSettle, STATE_LOG_DEBOUNCE_S, SheetMismatch, fitting_cell, font_px, sheet_mismatch,
 };
 use crate::ui::theme::c;
 use crate::ui::tile_icon::Sheet;
@@ -84,11 +84,18 @@ fn family(stack: &str) -> Family {
 
 /// Measures the cell for `profile` at `scale` device pixels per point.
 pub fn measure_cell(profile: &Profile, scale: f32) -> CellMetrics {
-    let size = font_px(profile);
+    measure_cell_at(profile, font_px(profile), scale)
+}
+
+/// Measures the cell for `profile` with the font at `size` points. The
+/// letter spacing shrinks with the font, so the cell, and the tile drawn in
+/// it, keeps its shape.
+fn measure_cell_at(profile: &Profile, size: f32, scale: f32) -> CellMetrics {
     let style = TextStyle::new(size, 400.0).family(family(&profile.font_family));
     // Ten glyphs, so the advance has the precision the layout uses.
     let advance = rune::text::measure("0000000000", &[], style, None).0 / 10.0;
-    CellMetrics::new(size, advance, profile.line_height, profile.letter_spacing, scale)
+    let spacing = profile.letter_spacing * size / font_px(profile);
+    CellMetrics::new(size, advance, profile.line_height, spacing, scale)
 }
 
 /// The state log for one session. The files go to a worker thread, so the
@@ -121,12 +128,12 @@ pub struct TermView {
     pub metrics: CellMetrics,
     family: Family,
     scale: f32,
+    /// The profile the display settings come from. `metrics` follows them,
+    /// except that the font shrinks when the window is too small for them.
+    display: Profile,
     /// The size of the area the terminal fits into, once laid out.
     area: Option<(f32, f32)>,
     pub resize: ResizeSettle,
-    pub blink: Blink,
-    /// Whether the cursor shows in this blink phase, as the view draws it.
-    pub cursor_on: bool,
     /// The tile layer. One image for the whole screen.
     pub layer: Pixels,
     /// What the layer was last painted with. Anything new repaints it.
@@ -152,7 +159,7 @@ impl TermView {
     /// The terminal for a new session of `cols` x `rows`. The state log is
     /// read from the profile once, here: a change during the game applies
     /// to the next one, as in the web app.
-    pub fn new(profile: &Profile, metrics: CellMetrics, scale: f32, now: f64, size: TermSize) -> Self {
+    pub fn new(profile: &Profile, metrics: CellMetrics, scale: f32, size: TermSize) -> Self {
         let log = (profile.state_log_enabled && !profile.state_log_directory.is_empty())
             .then(|| LogSink::start(profile.state_log_directory.clone()));
         TermView {
@@ -161,10 +168,9 @@ impl TermView {
             metrics,
             family: family(&profile.font_family),
             scale,
+            display: profile.clone(),
             area: None,
             resize: ResizeSettle::started_at(size),
-            blink: Blink::new(now),
-            cursor_on: true,
             layer: Pixels::new(),
             painted: None,
             dirty: true,
@@ -201,8 +207,6 @@ impl TermView {
                 sink.pending.push(now, STATE_LOG_DEBOUNCE_S, files);
             }
         });
-        self.blink.reset(now);
-        self.cursor_on = true;
         self.emu.take_replies()
     }
 
@@ -226,6 +230,7 @@ impl TermView {
         self.family = family(&profile.font_family);
         self.metrics = measure_cell(profile, scale);
         self.scale = scale;
+        self.display = profile.clone();
         self.refit(now);
     }
 
@@ -244,6 +249,8 @@ impl TermView {
     /// only when the layout settles.
     fn refit(&mut self, now: f64) {
         let Some((w, h)) = self.area else { return };
+        let (p, scale) = (&self.display, self.scale);
+        self.metrics = fitting_cell(font_px(p), w, h, |px| measure_cell_at(p, px, scale));
         let size = clamp_size(fit(w, h, self.metrics.width, self.metrics.height));
         let (cols, rows) = self.emu.size();
         if (size.cols as usize, size.rows as usize) != (cols, rows) {
@@ -313,7 +320,7 @@ impl TermView {
             screen = screen.child(row.absolute(0.0, r as f32 * m.height));
         }
         let (cc, cr) = self.emu.cursor();
-        if self.emu.cursor_visible() && self.cursor_on && cc < cols && cr < rows {
+        if self.emu.cursor_visible() && cc < cols && cr < rows {
             let (x, y) = (cc as f32 * m.width, cr as f32 * m.height);
             screen = screen.child(el().key("term-cursor").absolute(x, y).size(m.width, m.height).fill(c(CURSOR)));
             let ch = self.emu.read_cell(cc, cr);
@@ -321,7 +328,7 @@ impl TermView {
                 screen = screen.child(glyph(ch, x, style, m, BACKGROUND).absolute(x, y));
             }
         }
-        // The input method needs a caret, even while the cursor blinks off.
+        // The input method needs a caret, even where the game hides the cursor.
         let (x, y) = (cc.min(cols.saturating_sub(1)) as f32 * m.width, cr.min(rows.saturating_sub(1)) as f32 * m.height);
         screen = screen.child(el().absolute(x, y).size(m.width, m.height).ime_cursor().ime_option_as_alt(true));
         if tiles {
