@@ -39,3 +39,10 @@ minimum-system-version = "11.0"
 # Without it every window panics at start. The -dev packages are only needed to
 # build.
 depends = ["libxkbcommon-x11-0"]
+
+[appimage]
+# The AppImage cannot depend on a package, so it carries the library. winit
+# loads it with dlopen at start and panics if it is missing, and a system
+# without an X11 desktop package may not have it. The packager copies what
+# matches from /usr/lib*, and linuxdeploy adds what those libraries need.
+libs = ["libxkbcommon-x11.so.0*", "libxkbcommon.so.0*", "libxcb-xkb.so.1*"]

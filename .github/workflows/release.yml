@@ -48,7 +48,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libxkbcommon-dev libwayland-dev libssl-dev build-essential file
+            libxkbcommon-dev libwayland-dev libssl-dev build-essential file \
+            libxkbcommon-x11-0
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -86,6 +87,36 @@ jobs:
             target/release/packages/*.msi
             target/release/packages/*.exe
           if-no-files-found: error
+
+  # The AppImage catalog starts each AppImage on a clean ubuntu-22.04 runner
+  # under Xvfb, and rejects one that does not show a window. Version 0.2.4
+  # failed there: it needed a library that only the build runner had. This
+  # job runs the same test on a runner that built nothing.
+  appimage:
+    name: AppImage starts
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Linux
+      - name: Start it under Xvfb
+        run: |
+          set -euo pipefail
+          # What the catalog installs, less what it needs only for its other
+          # checks.
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11-utils libfuse2 \
+            libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers
+          app=$(ls ./*.AppImage)
+          chmod +x "$app"
+          xvfb-run -a bash -c '
+            "$0" & pid=$!
+            sleep 15
+            kill -0 "$pid" || { echo "The AppImage exited within 15 s."; exit 1; }
+            xwininfo -root -tree | grep -i "nethack" \
+              || { echo "The AppImage shows no window."; xwininfo -root -tree; exit 1; }
+          ' "$app"
 
   # The same script a Mac can run by hand: it builds both architectures, joins
   # them, notarises the .app and then the .dmg, and checks both with spctl. An
@@ -164,7 +195,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [build, macos]
+    needs: [build, appimage, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
