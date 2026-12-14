@@ -34,7 +34,7 @@ const CHROME_SHEET: &str = "vanilla-3.6.7-16";
 /// The terminal size the session starts with, until the terminal view (D2)
 /// measures the window.
 const START_COLS: u32 = 80;
-const START_ROWS: u32 = 24;
+const START_ROWS: u32 = super::model::MIN_ROWS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {

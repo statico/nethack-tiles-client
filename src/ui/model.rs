@@ -280,18 +280,31 @@ impl ResizeSettle {
 /// The smallest font that is still legible, in points.
 const MIN_FONT: f32 = 6.0;
 
-/// The cell for the largest font, up to `wanted`, at which an 80 x 24 screen
-/// fits a `w` x `h` area. `cell` measures the cell at a font size.
+/// The fewest rows the game is given: 1 message row, 21 map rows and 3
+/// status rows.
 ///
-/// NetHack draws an 80-column map and a 24-row screen. A smaller terminal
-/// wraps the map, and the wrapped glyphs then land where no tile is. A
-/// smaller font is better than a broken map.
+/// With `statuslines:3` the tty port puts the status window at `rows - 3`
+/// and clips nothing (`create_nhwindow` in `win/tty/wintty.c`). On 24 rows
+/// that is row 21, the map's last row, so the bottom of the map draws over
+/// the first status line, and the map's redraws erase the status and the
+/// health bar. NetHack reads the size when it starts and some servers' builds
+/// never move the status window later, so the size must be right from the
+/// first byte.
+pub const MIN_ROWS: u32 = 25;
+
+/// The cell for the largest font, up to `wanted`, at which an 80 x
+/// [`MIN_ROWS`] screen fits a `w` x `h` area. `cell` measures the cell at a
+/// font size.
+///
+/// NetHack draws an 80-column map. A smaller terminal wraps the map, and the
+/// wrapped glyphs then land where no tile is. A smaller font is better than a
+/// broken map.
 pub fn fitting_cell(wanted: f32, w: f32, h: f32, cell: impl Fn(f32) -> CellMetrics) -> CellMetrics {
     let mut size = wanted.max(MIN_FONT);
     loop {
         let m = cell(size);
         let fits = fit(w, h, m.width, m.height);
-        if (fits.cols >= 80 && fits.rows >= 24) || size <= MIN_FONT {
+        if (fits.cols >= 80 && fits.rows >= MIN_ROWS) || size <= MIN_FONT {
             return m;
         }
         size = (size - 1.0).max(MIN_FONT);
@@ -932,11 +945,13 @@ mod tests {
     }
 
     #[test]
-    fn a_window_too_short_for_24_rows_shrinks_the_font_too() {
-        let m = fitting_cell(16.0, 2000.0, 300.0, cell_at);
-        assert!(fit(2000.0, 300.0, m.width, m.height).rows >= 24);
-        assert_eq!(m.font_size, 10.0);
+    fn a_window_too_short_for_25_rows_shrinks_the_font_too() {
+        // At 10 points the cell is 12 high and only 24 rows fit 290, which
+        // puts a third status line on the map's last row.
+        let m = fitting_cell(16.0, 2000.0, 290.0, cell_at);
+        assert!(fit(2000.0, 290.0, m.width, m.height).rows >= MIN_ROWS);
     }
+
 
     #[test]
     fn a_font_that_fits_is_left_alone() {

@@ -19,6 +19,8 @@ pub const STATE_FILENAMES: &[&str] = &[
     "messages.txt",
     "inventory.txt",
     "dungeon.txt",
+    // No longer written: bag contents now go to inventory.txt. Kept so that
+    // `clear` deletes a copy an older version left.
     "containers.txt",
 ];
 

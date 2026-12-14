@@ -42,7 +42,6 @@ pub struct LogSnapshot {
     pub messages: String,
     pub inventory: Option<String>,
     pub dungeon: Option<String>,
-    pub containers: Option<String>,
 }
 
 /// Reads one terminal cell. `None` is an empty cell.
@@ -168,6 +167,25 @@ static BRANCH_HEADING: LazyLock<Regex> = LazyLock::new(|| {
 static YOU_ARE_HERE: LazyLock<Regex> = LazyLock::new(|| re(r"<- You (?:are|were) here\."));
 static LEVEL_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^Level [0-9]+:"));
 static MENU_PAGE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)\(([0-9]+) of ([0-9]+)\)\s*$"));
+/// The turn counter on the status line. Shown only with `OPTIONS=time`.
+static TURN: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\s)T:([0-9]+)\b"));
+
+/// The turn on the status line of `screen`, if it shows one.
+fn turn_on(screen: &str) -> Option<u64> {
+    TURN.captures_iter(screen).last()?.get(1)?.as_str().parse().ok()
+}
+
+fn turn_text(turn: Option<u64>) -> String {
+    match turn {
+        Some(n) => n.to_string(),
+        None => "unknown (the status line shows T: only with OPTIONS=time)".to_string(),
+    }
+}
+
+/// A live file: the turn, then the body.
+fn with_turn(turn: Option<u64>, body: &str) -> String {
+    format!("Turn: {}\n\n{body}", turn_text(turn))
+}
 
 pub fn container_name(text: &str) -> Option<&str> {
     CONTAINER_HEADING
@@ -213,10 +231,11 @@ fn is_inventory(text: &str) -> bool {
         >= 2
 }
 
-pub fn captured_file(label: &str, captured_at: &str, body: &str) -> String {
+pub fn captured_file(label: &str, captured_at: &str, turn: Option<u64>, body: &str) -> String {
     let body = body.trim_end_matches('\n');
+    let turn = turn_text(turn);
     format!(
-        "Captured: {captured_at}\nNote: {label}. This is not live; it is the last time the player opened this view.\n\n{body}\n"
+        "Captured: {captured_at}\nTurn: {turn}\nNote: {label}. This is not live; it is the last time the player opened this view.\n\n{body}\n"
     )
 }
 
@@ -232,9 +251,10 @@ anything else in this folder is left alone.
 | `screen.txt` | The current terminal, as ASCII. |
 | `level.txt` | The current level layout. From tiles when the server sends them, otherwise the map region of the screen. Kept while a menu covers the map. |
 | `messages.txt` | The last 1,000 distinct top-line messages. |
-| `inventory.txt` | Last inventory-like menu the player opened. Check the `Captured:` line; it may be stale. |
+| `inventory.txt` | Last inventory-like menu the player opened, then the contents of each bag or box the player looked inside. Check each `Captured:` line; it may be stale. |
 | `dungeon.txt` | Last `^o` dungeon overview. Same staleness rule as inventory. |
-| `containers.txt` | Contents of each bag or box the player looked inside. Same staleness rule. |
+
+Each file starts with the game turn it shows, from the `T:` on the status line.
 
 These files are deleted when a new session connects, so they never mix two games.
 "
@@ -250,7 +270,6 @@ pub fn files_from_snapshot(snapshot: LogSnapshot) -> HashMap<String, String> {
         ("level.txt", snapshot.level),
         ("inventory.txt", snapshot.inventory),
         ("dungeon.txt", snapshot.dungeon),
-        ("containers.txt", snapshot.containers),
     ] {
         if let Some(body) = body {
             files.insert(name.to_string(), body);
@@ -272,12 +291,16 @@ pub struct StateLog {
     /// seen, and a fresh look at one replaces it where it stands.
     containers: Vec<(String, Container)>,
     pending_container: Option<String>,
+    /// The last turn the status line showed. A menu can cover the status
+    /// lines, so a capture takes this rather than reading its own screen.
+    turn: Option<u64>,
 }
 
 #[derive(Debug)]
 struct Container {
     pages: Vec<String>,
     at: String,
+    turn: Option<u64>,
 }
 
 impl StateLog {
@@ -286,6 +309,9 @@ impl StateLog {
     }
 
     pub fn ingest(&mut self, input: &ObserveInput) -> HashMap<String, String> {
+        if let Some(turn) = turn_on(input.screen) {
+            self.turn = Some(turn);
+        }
         let kind = classify_overlay(input.screen);
         let mut container_page = false;
 
@@ -298,6 +324,7 @@ impl StateLog {
                 self.dungeon = Some(captured_file(
                     "last viewed dungeon overview (^o)",
                     input.now,
+                    self.turn,
                     input.screen,
                 ));
                 self.pending_container = None;
@@ -312,20 +339,23 @@ impl StateLog {
         if !menu_up {
             let topline = input.screen.split('\n').next().unwrap_or("");
             self.messages.push_from_topline(topline);
-            self.level = Some(if input.tiles.is_empty() {
+            let level = if input.tiles.is_empty() {
                 map_region(input.screen)
             } else {
                 render_level(input.tiles, input.rows, input.cols)
-            });
+            };
+            self.level = Some(with_turn(self.turn, &level));
         }
 
+        // Bag contents go with the inventory: they are what the player
+        // carries, and one file is one place to look.
+        let inventory: Vec<String> = self.inventory.iter().cloned().chain(self.render_containers()).collect();
         files_from_snapshot(LogSnapshot {
-            screen: input.screen.to_string(),
+            screen: with_turn(self.turn, input.screen),
             level: self.level.clone(),
-            messages: self.messages.render(),
-            inventory: self.inventory.clone(),
+            messages: with_turn(self.turn, &self.messages.render()),
+            inventory: (!inventory.is_empty()).then(|| inventory.join("\n")),
             dungeon: self.dungeon.clone(),
-            containers: self.render_containers(),
         })
     }
 
@@ -337,6 +367,7 @@ impl StateLog {
             let fresh = Container {
                 pages: vec![input.screen.to_string()],
                 at: input.now.to_string(),
+                turn: self.turn,
             };
             match self.containers.iter_mut().find(|(n, _)| n == name) {
                 Some((_, c)) => *c = fresh,
@@ -353,6 +384,7 @@ impl StateLog {
             if is_contents_continuation(input.screen) {
                 c.pages.push(input.screen.to_string());
                 c.at = input.now.to_string();
+                c.turn = self.turn;
                 self.pending_container = Some(name.clone());
                 return true;
             }
@@ -371,6 +403,7 @@ impl StateLog {
                 captured_file(
                     &format!("last viewed contents of {name}"),
                     &c.at,
+                    c.turn,
                     &format!("{}\n", join_pages(c.pages.iter())),
                 )
             })
@@ -388,11 +421,11 @@ impl StateLog {
                 }
                 self.inventory_pages.insert(current, screen.to_string());
                 let body = join_pages(self.inventory_pages.values());
-                captured_file("last viewed inventory", now, &format!("{body}\n"))
+                captured_file("last viewed inventory", now, self.turn, &format!("{body}\n"))
             }
             None => {
                 self.inventory_pages.clear();
-                captured_file("last viewed inventory", now, screen)
+                captured_file("last viewed inventory", now, self.turn, screen)
             }
         }
     }
@@ -600,6 +633,7 @@ mod tests {
         let out = captured_file(
             "last viewed inventory",
             "2026-08-13T03:00:00.000Z",
+            Some(12),
             "a - a dagger\n",
         );
         assert!(out.starts_with("Captured: 2026-08-13T03:00:00.000Z\n"));
@@ -616,7 +650,6 @@ mod tests {
             "messages.txt",
             "inventory.txt",
             "dungeon.txt",
-            "containers.txt",
         ] {
             assert!(text.contains(name), "{name}");
         }
@@ -635,7 +668,7 @@ mod tests {
             "2026-08-13T03:00:00.000Z",
         );
         assert!(file(&files, "screen.txt").contains("You hit the orc."));
-        assert_eq!(file(&files, "messages.txt"), "You hit the orc.\n");
+        assert!(file(&files, "messages.txt").ends_with("\n\nYou hit the orc.\n"));
     }
 
     #[test]
@@ -659,7 +692,7 @@ mod tests {
             true,
             "2026-08-13T03:00:01.000Z",
         );
-        assert_eq!(file(&covered, "messages.txt"), "You hit the orc.\n");
+        assert!(file(&covered, "messages.txt").ends_with("\n\nYou hit the orc.\n"));
         assert!(!file(&covered, "messages.txt").contains("long sword"));
     }
 
@@ -766,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn captures_container_contents_into_containers_txt() {
+    fn captures_container_contents_into_inventory_txt() {
         let mut log = StateLog::new();
         let screen = [
             "Contents of the bag called bag of holding:",
@@ -785,7 +818,7 @@ mod tests {
             false,
             "2026-08-13T05:00:00.000Z",
         );
-        let containers = file(&files, "containers.txt");
+        let containers = file(&files, "inventory.txt");
         assert!(containers.contains("bag of holding"));
         assert!(containers.contains("6106 gold pieces"));
         assert!(containers.contains("Captured: 2026-08-13T05:00:00.000Z"));
@@ -821,7 +854,7 @@ mod tests {
             false,
             "2026-08-13T05:02:00.000Z",
         );
-        let containers = file(&files, "containers.txt");
+        let containers = file(&files, "inventory.txt");
         assert!(containers.contains("a pick-axe"));
         assert!(containers.contains("an opal ring"));
         assert!(!containers.contains("lizard corpse"));
@@ -861,7 +894,7 @@ mod tests {
             true,
             "2026-08-13T05:00:01.000Z",
         );
-        let containers = file(&files, "containers.txt");
+        let containers = file(&files, "inventory.txt");
         assert!(containers.contains("6106 gold pieces"));
         assert!(containers.contains("opal ring"));
     }
@@ -893,7 +926,7 @@ mod tests {
             false,
             "2026-08-13T05:00:01.000Z",
         );
-        assert!(!file(&files, "containers.txt").contains("hungry"));
+        assert!(!file(&files, "inventory.txt").contains("hungry"));
     }
 
     #[test]
@@ -917,7 +950,7 @@ mod tests {
             false,
             "2026-08-13T05:00:01.000Z",
         );
-        assert_eq!(file(&files, "messages.txt"), "You hit the orc.\n");
+        assert!(file(&files, "messages.txt").ends_with("\n\nYou hit the orc.\n"));
         assert!(file(&files, "level.txt").contains('@'));
     }
 
@@ -947,6 +980,62 @@ mod tests {
     }
 
     #[test]
+    fn inventory_txt_lists_the_contents_of_each_bag_looked_into() {
+        let mut log = StateLog::new();
+        ingest(&mut log, "a - a dagger\nb - a bag of holding\n", &[], 3, 40, true, "t1");
+        let files = ingest(
+            &mut log,
+            "Contents of the bag of holding:\n\n  an opal ring\n--More--",
+            &[],
+            6,
+            80,
+            false,
+            "t2",
+        );
+        let inventory = file(&files, "inventory.txt");
+        assert!(inventory.contains("a - a dagger"));
+        assert!(inventory.contains("an opal ring"));
+        assert!(!files.contains_key("containers.txt"));
+    }
+
+    #[test]
+    fn inventory_txt_holds_bag_contents_before_any_inventory_is_seen() {
+        let mut log = StateLog::new();
+        let files = ingest(&mut log, "Contents of the sack:\n\n  a pick-axe\n--More--", &[], 6, 80, false, "t");
+        assert!(file(&files, "inventory.txt").contains("a pick-axe"));
+    }
+
+    #[test]
+    fn every_file_gives_the_turn_it_was_written_on() {
+        let mut log = StateLog::new();
+        let files = ingest(
+            &mut log,
+            "You hit the orc.\n.@.\nLawful HP:10(10)\nDlvl:46 T:37481",
+            &[tile(1, 1, '@')],
+            4,
+            30,
+            false,
+            "t1",
+        );
+        for name in ["screen.txt", "level.txt", "messages.txt"] {
+            assert!(file(&files, name).starts_with("Turn: 37481\n"), "{name}");
+        }
+
+        // A menu can cover the status lines, so a capture takes the last turn
+        // seen.
+        let files = ingest(&mut log, "a - a dagger\nb - a potion\n", &[], 3, 20, true, "t2");
+        assert!(file(&files, "inventory.txt").contains("\nTurn: 37481\n"));
+        assert!(file(&files, "screen.txt").starts_with("Turn: 37481\n"));
+    }
+
+    #[test]
+    fn says_so_when_the_status_shows_no_turn() {
+        let mut log = StateLog::new();
+        let files = ingest(&mut log, "hi\n.@.\nDlvl:1", &[], 3, 20, false, "t");
+        assert!(file(&files, "screen.txt").starts_with("Turn: unknown"));
+    }
+
+    #[test]
     fn files_from_snapshot_omits_last_viewed_files_not_yet_seen() {
         let files = files_from_snapshot(LogSnapshot {
             screen: "@\n".into(),
@@ -954,7 +1043,6 @@ mod tests {
             messages: String::new(),
             inventory: None,
             dungeon: None,
-            containers: None,
         });
         let expected: HashMap<String, String> = [
             ("README.md", readme_text()),
@@ -992,7 +1080,9 @@ mod tests {
             "t",
         );
         let files = ingest(&mut log, "hi\n.@.\nDlvl:1", &[], 3, 20, false, "t");
-        assert_eq!(files.len(), super::super::STATE_FILENAMES.len());
+        // containers.txt is listed only so that a copy left by an older
+        // version is deleted.
+        assert_eq!(files.len(), super::super::STATE_FILENAMES.len() - 1);
         for name in files.keys() {
             assert!(super::super::is_allowed_name(name), "{name}");
         }

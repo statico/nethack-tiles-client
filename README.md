@@ -393,13 +393,15 @@ form, pick a folder, and connect. The game looks the same; the folder gets:
 | `screen.txt` | Current terminal, ASCII |
 | `level.txt` | Current level layout |
 | `messages.txt` | Last 1,000 top-line messages |
-| `inventory.txt` | Last inventory menu you opened |
+| `inventory.txt` | Last inventory menu you opened, then the contents of each bag or box you looked inside |
 | `dungeon.txt` | Last `^o` overview |
-| `containers.txt` | Contents of each bag or box you looked inside |
+
+Each file starts with the game turn it shows. The turn comes from the `T:` on
+the status line, which needs `OPTIONS=time`.
 
 Inventory, the dungeon overview, and container contents update only when you
-open them (`i`, `^o`, and looking inside a container). A multi-page listing is
-joined as you flip through it. Those seven files are replaced for a new
+open them (`i`, `^o`, and looking inside a container with `:`). A multi-page
+listing is joined as you flip through it. Those files are replaced for a new
 session; anything else in the folder is left alone.
 
 ## Debugging tiles
