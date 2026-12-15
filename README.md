@@ -460,6 +460,17 @@ server-side option involved. That is a byte no UTF-8 string can carry (encoding
 U+00EC would put two bytes on the wire), so keys become bytes, not text. The
 *physical* key is what is read, not the character macOS composed from it.
 
+## Paste
+
+Cmd+V on macOS, or Ctrl+V or Shift+Insert elsewhere, pastes into the game.
+A paste goes to the game as key presses, so the app asks first. The dialog
+shows every character, with a mark for each one that draws nothing: `·` for a
+space, `→` for a tab, `↵` for a line break, a control picture such as `␛` for a
+control code, and `⟨U+200B⟩` for other hidden characters. Each line break goes
+as Return (CR). NetHack reads LF (`^J`) as "rush south".
+
+Off macOS, Ctrl+V is the paste chord, so it no longer reaches the game.
+
 ## Credentials
 
 The public servers do not authenticate players over SSH. Everyone connects as a

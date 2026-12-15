@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{App, AppHandle, AppSpec, Chrome, Cursor, Cx, El, Ime, KeyEvent, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Checkbox, Kit, Select, SelectAppearance, Slider};
+use rune_kit::{Checkbox, Dialog, Kit, Select, SelectAppearance, Slider};
 
 use crate::controller::{Controller, Status, UiEvent, bundled_tilesets};
 use crate::demux::StreamItem;
@@ -16,7 +16,7 @@ use crate::tileset::{Tileset, TilesetManifest};
 use crate::update::{self, Release};
 use crate::ui::model::{
     Banner, DISPLAY_SAVE_DEBOUNCE_S, Play, ServerVersionSeen, TILEDATA_GRACE_S, Tone, fmt2, font_choices,
-    font_label, new_profile, password_to_save, pick_selected, server_name, server_where, status_line, tiles,
+    font_label, new_profile, password_to_save, paste_bytes, paste_preview, pick_selected, server_name, server_where, status_line, tiles,
     version_tag,
 };
 use crate::ui::terminal_view::{self, TermView, measure_cell};
@@ -317,6 +317,11 @@ const TERMINAL: &str = "terminal";
 /// display panel stays there.
 fn terminal_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(term) = &s.term else { return false };
+    // The platform's paste chord (Ctrl+V or Shift+Insert off the Mac; Cmd+V
+    // sends nothing anyway) goes on to the root's paste handler.
+    if ev.edit_command() == Some('v') {
+        return false;
+    }
     let physical = tx.physical_key().map(|k| format!("{k:?}"));
     let bytes = terminal_view::key_bytes(ev, physical.as_deref(), cfg!(target_os = "macos"), term.emu.app_cursor());
     if bytes.is_empty() {
@@ -332,7 +337,8 @@ fn terminal_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
 /// Ctrl+R redraws the game screen from anywhere on the play screen, as in
 /// the web app: after a resize the screen can be out of step.
 fn capture_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.term.is_none() {
+    // The paste dialog has the keys while it is open.
+    if s.term.is_none() || s.play.as_ref().is_some_and(|p| p.paste.is_some()) {
         return false;
     }
     let physical = tx.physical_key().map(|k| format!("{k:?}"));
@@ -790,12 +796,73 @@ fn play_screen(s: &State, play: &Play, inset: f32, k: &Kit, layer: &mut Vec<El>)
         .min_h(0.0)
         .child(terminal_area(s, play))
         .children(play.show_display.then(|| display_panel(play, k, layer)));
+    if let Some(pasted) = &play.paste {
+        paste_dialog(pasted, k, layer);
+    }
     col()
         .w_full()
         .h_full()
         .child(bar)
         .children(play.banners().iter().map(banner))
         .child(body)
+}
+
+/// Asks before a paste goes to the game, and shows every character that
+/// draws nothing, so a hidden newline or escape cannot slip through.
+fn paste_dialog(pasted: &str, k: &Kit, layer: &mut Vec<El>) {
+    let lines = pasted.lines().count().max(1);
+    let chars = pasted.chars().count();
+    let preview = col()
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .max_h(40.0 * CELL)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .fill(c(DEEP))
+        .border(1.0, c(EDGE))
+        .radius(theme::RADIUS)
+        .padding(CELL)
+        .child(text(paste_preview(pasted)).font(theme::body()).color(c(PARCHMENT)).wrap().w_full());
+    let actions = row()
+        .w_full()
+        .justify_end()
+        .gap(CELL)
+        .child(button("Cancel", Look::Secondary, "paste-cancel").on_press(cancel_paste))
+        .child(button("Send to game", Look::Primary, "paste-send").on_press(send_paste));
+    Dialog::new("paste", "Paste into the game?")
+        .open(true)
+        .description(format!(
+            "{chars} characters on {lines} line{}. Each one goes to the game as a key press. \
+             · is a space, → a tab, ↵ a line break (sent as Return).",
+            if lines == 1 { "" } else { "s" }
+        ))
+        .width(70.0 * CELL)
+        .fit()
+        .close_button(false)
+        .on_close(cancel_paste)
+        .child(col().w_full().shrink().min_h(0.0).px(2.0 * CELL).pb(2.0 * CELL).gap(2.0 * CELL).child(preview).child(actions))
+        .build(k, layer);
+}
+
+fn on_paste(s: &mut State, text: &str, _tx: &mut Tx) {
+    if let (Some(play), Some(_)) = (&mut s.play, &s.term) {
+        if !text.is_empty() {
+            play.paste = Some(text.to_string());
+        }
+    }
+}
+
+fn cancel_paste(s: &mut State) {
+    if let Some(p) = &mut s.play {
+        p.paste = None;
+    }
+}
+
+fn send_paste(s: &mut State) {
+    let Some(text) = s.play.as_mut().and_then(|p| p.paste.take()) else { return };
+    if let Some(ctl) = &s.controller {
+        let _ = ctl.write(paste_bytes(&text));
+    }
 }
 
 /// The terminal, on deep, with a cell of space around it as in the web app.
@@ -980,7 +1047,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         Some(play) => play_screen(s, play, cx.titlebar_inset(), &k, &mut layer),
         None => page(s, &k, &mut layer, theme::titlebar_inset(cx)),
     };
-    rune_kit::root(el().w_full().h_full().fill(c(DEEP)).child(body), layer)
+    rune_kit::root(el().w_full().h_full().fill(c(DEEP)).child(body), layer).on_paste(on_paste)
 }
 
 // ---- Scenes for headless snapshots --------------------------------------
@@ -1079,6 +1146,13 @@ fn scene_play_banners(s: &mut State) {
     }
 }
 
+fn scene_play_paste(s: &mut State) {
+    scene_play(s);
+    if let Some(p) = &mut s.play {
+        p.paste = Some("#pray\nyes  \tnow\r\n\x1b[A\u{200b}done".into());
+    }
+}
+
 fn scene_update(s: &mut State) {
     scene_list(s);
     s.update = Some(Release { version: "9.9.9".into(), url: format!("{REPO_URL}/releases/tag/v9.9.9") });
@@ -1100,6 +1174,7 @@ fn spec() -> AppSpec<State> {
             ("play-ascii", scene_play_ascii),
             ("play-display", scene_play_display),
             ("play-banners", scene_play_banners),
+            ("play-paste", scene_play_paste),
             ("update", scene_update),
         ],
         ..AppSpec::new("NetHack Tiles Client", (1100.0, 760.0), || State::new(None), view)

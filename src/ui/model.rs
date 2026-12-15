@@ -476,6 +476,9 @@ pub struct Play {
     /// A display change that waits out its debounce before it is saved.
     pub display_save: Timer,
     pub unsaved_display: bool,
+    /// Pasted text that waits for the player to confirm it. A paste goes to
+    /// the game as keys, so a stray one could do anything a player can.
+    pub paste: Option<String>,
 }
 
 impl Play {
@@ -495,6 +498,7 @@ impl Play {
             sheet_mismatch: None,
             display_save: Timer::default(),
             unsaved_display: false,
+            paste: None,
         }
     }
 
@@ -667,6 +671,39 @@ pub fn pick_selected(
         .or(last_used.filter(exists))
         .map(str::to_string)
         .or_else(|| profiles.first().map(|p| p.id.clone()))
+}
+
+/// The pasted text as the confirm dialog shows it: each character that
+/// draws nothing gets a visible mark, so nothing goes to the game unseen.
+/// A line break shows a mark and still breaks the line.
+pub fn paste_preview(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            ' ' => out.push('·'),
+            '\t' => out.push('→'),
+            '\n' => out.push_str("↵\n"),
+            '\u{7f}' => out.push('␡'),
+            // The Control Pictures block holds a symbol for each C0 code.
+            '\0'..='\u{1f}' => out.push(char::from_u32(0x2400 + ch as u32).unwrap_or('?')),
+            '\u{a0}' => out.push('⍽'),
+            c if c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}') =>
+            {
+                out.push_str(&format!("⟨U+{:04X}⟩", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The bytes a paste sends. Every line break goes as CR, as the Return key
+/// sends it: NetHack reads LF (^J) as "rush south".
+pub fn paste_bytes(text: &str) -> Vec<u8> {
+    text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
 }
 
 #[cfg(test)]
@@ -1014,5 +1051,24 @@ mod tests {
             sheet_mismatch(&report(3, 9), &m),
             Some(SheetMismatch { asked: 1500, sheet_name: "Sheet s36".into(), tile_count: 1476 })
         );
+    }
+
+    #[test]
+    fn the_paste_preview_shows_every_invisible() {
+        assert_eq!(paste_preview("a b\tc"), "a·b→c");
+        // Each line break shows a mark and still breaks the line, so a
+        // long paste stays readable.
+        assert_eq!(paste_preview("one\ntwo\r\nthree\r"), "one↵\ntwo␍↵\nthree␍");
+        assert_eq!(paste_preview("\x1b[A\x7f\x00"), "␛[A␡␀");
+        assert_eq!(paste_preview("nb\u{a0}sp\u{200b}zw\u{feff}"), "nb⍽sp⟨U+200B⟩zw⟨U+FEFF⟩");
+    }
+
+    #[test]
+    fn a_paste_sends_each_line_break_as_return() {
+        // NetHack reads LF (^J) as "rush south", so a pasted line must end
+        // in CR, as the Return key sends.
+        assert_eq!(paste_bytes("Elbereth\n"), b"Elbereth\r");
+        assert_eq!(paste_bytes("a\r\nb\rc\nd"), b"a\rb\rc\rd");
+        assert_eq!(paste_bytes("x\ty é"), "x\ty é".as_bytes());
     }
 }
