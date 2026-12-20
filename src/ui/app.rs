@@ -28,6 +28,7 @@ use crate::ui::tile_icon::{Sheet, tile_icon};
 
 const AUTHOR_URL: &str = "https://github.com/statico";
 const REPO_URL: &str = "https://github.com/statico/nethack-tiles-client";
+const SPOILERS_URL: &str = "https://nethack.statico.io";
 /// The sheet the window's own tiles come from. The indices in
 /// [`tiles`] are 3.6.7 numbers, whatever sheet the game uses.
 const CHROME_SHEET: &str = "vanilla-3.6.7-16";
@@ -788,6 +789,9 @@ fn play_screen(s: &State, play: &Play, inset: f32, k: &Kit, layer: &mut Vec<El>)
                 if let Some(p) = &mut s.play {
                     p.show_display = !p.show_display;
                 }
+            }))
+            .child(small("Spoilers", "spoilers").on_press_tx(|_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url(SPOILERS_URL);
             }))
             .child(small("Disconnect", "disconnect").on_press(disconnect)));
     let body = row()
