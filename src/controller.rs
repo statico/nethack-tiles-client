@@ -508,7 +508,7 @@ async fn consume_session(
 /// The warning to show when the server is not the release the profile expects.
 ///
 /// One host can serve several releases: Hardfought's menu offers 3.4.3, 3.6.7
-/// and 5.0.0 behind a single SSH host. The profile holds a guess, and the
+/// and 5.0.1 behind a single SSH host. The profile holds a guess, and the
 /// startup banner holds the truth. Returns `None` when they agree.
 fn version_warning(found: &ServerVersion, profile: NetHackVersion) -> Option<String> {
     if found.version == Some(profile) {
@@ -826,5 +826,13 @@ mod tests {
         sorted.sort();
         assert_eq!(names, sorted);
         assert_eq!(names.len(), 2);
+    }
+
+    /// Saved profiles hold the id of the sheet, so new art must not change it.
+    #[test]
+    fn the_5_0_sheet_is_named_5_0_1_and_keeps_its_id() {
+        let sheets = bundled_tilesets().unwrap();
+        let sheet = sheets.get("vanilla-5.0.0-16").expect("saved profiles name this id");
+        assert_eq!(sheet.manifest().name, "Vanilla 16x16 (NetHack 5.0.1)");
     }
 }

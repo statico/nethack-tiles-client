@@ -3,7 +3,7 @@
 //! Tile numbers are positional, so a sheet built for the wrong release draws
 //! the wrong picture for almost every glyph. The profile records which release
 //! the server runs, but one host can serve several: Hardfought's menu offers
-//! 3.4.3, 3.6.7 and 5.0.0 behind a single SSH host, and the profile cannot
+//! 3.4.3, 3.6.7 and 5.0.1 behind a single SSH host, and the profile cannot
 //! know which one the player picked.
 //!
 //! The server says so itself. Every tty NetHack prints this before the game

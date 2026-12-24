@@ -10,8 +10,9 @@
 //! ```
 //!
 //! A `local:` host runs that NetHack in a pseudo-terminal as `username`, so no
-//! personal name gets into the recording. Set `NETHACKOPTIONS` to pick the
-//! options; it replaces the player's own `.nethackrc`.
+//! personal name gets into the recording. Set `NETHACKOPTIONS` to `@`
+//! and the path of an options file. NetHack then reads that file and not the
+//! player's own `.nethackrc`. If the variable holds options, it reads both.
 //!
 //! The tool sends one key argument every 3 seconds.
 //! `\r`, `\n` and `\xNN` escapes work. The argument `wait` waits 15 s.

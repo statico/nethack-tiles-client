@@ -150,7 +150,7 @@ impl Profile {
 pub fn default_profiles(local: Option<(&Path, NetHackVersion)>) -> Vec<Profile> {
     let mut profiles = vec![
         Profile {
-            // NAO's play menu currently offers 5.0.0 and nothing else.
+            // NAO's play menu offers only 5.0.
             host: "nethack.alt.org".into(),
             ssh_user: "nethack".into(),
             version: NetHackVersion::V50,

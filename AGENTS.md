@@ -97,7 +97,7 @@ sends tile codes. The curses port sends none.
 the wrong picture for almost every glyph.
 
 **One server can run more than one NetHack version.** The Hardfought menu
-offers 3.4.3, 3.6.7 and 5.0.0. The profile holds only what the player chose,
+offers 3.4.3, 3.6.7 and 5.0.1. The profile holds only what the player chose,
 so the app reads the version from the startup banner. See `banner.rs`.
 
 **An out-of-range tile number no longer proves a version mismatch.** The two

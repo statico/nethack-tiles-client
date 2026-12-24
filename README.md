@@ -352,14 +352,17 @@ Two sheets ship with the app, both vanilla 16×16 at 40 columns, built from
 
 | Tileset | NetHack | Tiles |
 |---|---|---|
-| `vanilla-3.6.7-16` | 3.6.7 | 1082 |
-| `vanilla-5.0.0-16` | 5.0.0 | 1515 |
+| `vanilla-3.6.7-16` | 3.6.7 | 1476 |
+| `vanilla-5.0.0-16` | 5.0.1 | 2304 |
+
+The 5.0 sheet keeps its first id, because saved profiles name it. NetHack 5.0.0
+and 5.0.1 number their tiles the same, so one sheet serves both.
 
 They are embedded in the binary so dev and packaged builds resolve them
 identically.
 
 **Tile ordering is version-specific, and the two lines are nowhere near
-compatible** — 5.0 has 433 more tiles and renumbers almost everything. Picking
+compatible** — 5.0 has 828 more tiles and renumbers almost everything. Picking
 the wrong one does not fail loudly; it draws the wrong picture for nearly every
 glyph. The profile's NetHack version selects a matching sheet automatically,
 and the editor warns if you override it into a mismatch. An index the chosen
