@@ -33,7 +33,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, xcode-27, windows-latest]
+        # Not xcode-27: GitHub sometimes has no free machine for that label, and
+        # cancels the job after 15 minutes. The release still builds on it.
+        os: [ubuntu-22.04, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v5
 
